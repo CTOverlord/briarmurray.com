@@ -127,7 +127,9 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
   .chip{padding:0 8px}
   .hud-name{max-width:38%}
 }
-.pane-msg{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center;color:var(--hud-ink)}
+.pane-msg{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;justify-content:safe center;gap:10px;padding:20px;text-align:center;color:var(--hud-ink);overflow:auto}
+.pane-msg.is-nopic{padding-top:44px;pointer-events:none}
+.pane-msg.is-nopic .msg-text{max-width:46ch}
 .msg-title{margin:0;font:700 22px/1.1 var(--font-num);letter-spacing:.05em;text-transform:uppercase}
 .msg-text{margin:0;max-width:34ch;color:var(--hud-ink);opacity:.8;font-size:14px;text-wrap:balance}
 .msg-text:empty{display:none}
@@ -216,6 +218,36 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
   .group-label{display:block}
 }
 
+/* full picture: the picture fills the screen and the controls shrink to a bar that floats over it */
+.app[data-full="on"]{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:0;padding:0;background:var(--stage)}
+.app[data-full="on"] .bar,.app[data-full="on"] .scrub,.app[data-full="on"] .controls{display:none}
+.app[data-full="on"] .stage{grid-column:1;grid-row:1;gap:2px}
+.app[data-full="on"] .pane{border-radius:0}
+.app[data-full="on"] .viewport{cursor:ew-resize}
+.app[data-full="on"] .pose-note{bottom:auto;top:46px}
+.is-full .toast{bottom:auto;top:calc(52px + env(safe-area-inset-top,0px))}
+.dock{position:fixed;left:0;top:0;z-index:20;display:flex;align-items:center;gap:4px;padding:5px;border-radius:999px;background:var(--hud);color:var(--hud-ink);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:0 4px 18px rgba(0,0,0,.35);touch-action:none}
+.dock-grip{display:flex;align-items:center;gap:4px;height:44px;padding:0 8px 0 4px;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}
+.dock-grip svg{width:14px;height:22px;opacity:.6}
+.dock-grip.is-moving{cursor:grabbing}
+.dk-read{display:grid;justify-items:start;line-height:1;font-variant-numeric:tabular-nums}
+.dk-frame{font:600 22px/1 var(--font-num);min-width:3ch}
+.dk-time{font:500 13px/1 var(--font-num);opacity:.75;margin-top:2px}
+.dbtn{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;gap:0;border:0;border-radius:999px;background:transparent;color:var(--hud-ink);font:600 19px/1 var(--font-num);cursor:pointer}
+.dbtn svg{width:20px;height:20px}
+.dbtn .ico{stroke-width:2.6}
+.dbtn.play{background:var(--accent);color:var(--accent-ink);width:50px}
+.dbtn.play svg{width:26px;height:26px}
+.dbtn .i-pause{display:none}
+.dbtn.is-playing .i-play{display:none}
+.dbtn.is-playing .i-pause{display:block}
+.dbtn.is-pressed{background:rgba(255,255,255,.18)}
+.dbtn.play.is-pressed{background:var(--accent)}
+.dk-speed{width:48px;font-size:17px;border:1px solid rgba(255,255,255,.28)}
+.dbtn:disabled{opacity:.4;cursor:default}
+.dbtn:focus-visible,.dock-grip:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+
 /* help */
 .help-back{position:fixed;inset:0;z-index:30;display:flex;align-items:flex-end;justify-content:center;background:var(--scrim);
   padding-top:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-bottom:calc(16px + env(safe-area-inset-bottom,0px))}
@@ -253,7 +285,7 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
       <svg class="ico i-mute" viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
       <svg class="ico i-sound" viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
     </button>
-    <button class="btn icon-btn" id="fsBtn" type="button" aria-label="Full screen" hidden>
+    <button class="btn icon-btn" id="fsBtn" type="button" aria-label="Full picture">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
     </button>
     <button class="btn icon-btn" id="helpBtn" type="button" aria-label="How it works">?</button>
@@ -379,6 +411,21 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
   </section>
 </div>
 
+<div class="dock" id="dock" role="toolbar" aria-label="Controls" hidden>
+  <div class="dock-grip" id="dockGrip" title="Drag to move this bar">
+    <svg viewBox="0 0 14 22" aria-hidden="true"><g fill="currentColor"><circle cx="4" cy="5" r="1.6"/><circle cx="10" cy="5" r="1.6"/><circle cx="4" cy="11" r="1.6"/><circle cx="10" cy="11" r="1.6"/><circle cx="4" cy="17" r="1.6"/><circle cx="10" cy="17" r="1.6"/></g></svg>
+    <span class="dk-read"><span class="dk-frame" id="dkFrame">–</span><span class="dk-time" id="dkTime"></span></span>
+  </div>
+  <button class="dbtn" type="button" data-dstep="-1" aria-label="Back 1 frame"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg><span>1</span></button>
+  <button class="dbtn play" id="dkPlay" type="button" aria-label="Play">
+    <svg class="ico i-play" viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M8 5.2v13.6L19 12z"/></svg>
+    <svg class="ico i-pause" viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg>
+  </button>
+  <button class="dbtn" type="button" data-dstep="1" aria-label="Forward 1 frame"><span>1</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></button>
+  <button class="dbtn dk-speed" id="dkSpeed" type="button" aria-label="Speed">1×</button>
+  <button class="dbtn" id="dkExit" type="button" aria-label="Show all the controls"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
+</div>
+
 <input type="file" id="fileInput" accept="video/*" hidden>
 
 <div class="help-back" id="help" hidden>
@@ -395,12 +442,13 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
       <dt>Speed</dt><dd>Normal, 1/2, 1/4 or 1/8.</dd>
       <dt>Moment</dt><dd>Start and End mark a moment and show the time between them. Loop replays it.</dd>
       <dt>Zoom</dt><dd>Pinch the picture, drag to look around, then Reset zoom. Flip mirrors the picture, handy for a left turn against a right turn, or a left-hander against a right-hander.</dd>
+      <dt>Full</dt><dd>The four-corners button at the top fills the screen with the picture and shrinks the controls to a small bar. Drag the bar by its dots to move it out of the way. Slide a thumb across the picture to step through frames (right goes forward), pinch with two fingers to zoom and move around, and tap to play or pause. The four-corners button on the bar brings all the controls back.</dd>
       <dt>Compare</dt><dd>Open a second clip, step each one to the same moment (ball release, a gate), then Link clips so they play and step together. Tap a clip to choose which one the buttons move.</dd>
       <dt>Body</dt><dd>Tap Body for a stick figure on the athlete, with the angles at the knees and hips (Ski) or the knees and elbows (Cricket), and a dotted line straight down from the head. Tap Ski to switch to Cricket. A dot in the wrong place? Drag it. Two people in shot? Pinch to zoom in on yours and it follows them. Under the picture, Angulation is how far the upper body tips against the legs, and Body lean is how far the whole body leans from upright. The tracking runs on this device: nothing is uploaded.</dd>
       <dt>Angle</dt><dd>Tap Angle, then tap one end, the corner and the other end, to measure anything: a bat, a pole, the slope. Drag any point to adjust it. ✕ clears your angles and dot fixes.</dd>
-      <dt>Keys</dt><dd>Space plays and pauses, ← and → step one frame, Shift with an arrow steps five, [ and ] set Start and End, L loops, B turns Body on and off, A starts an angle.</dd>
+      <dt>Keys</dt><dd>Space plays and pauses, ← and → step one frame, Shift with an arrow steps five, V fills the screen with the picture, [ and ] set Start and End, L loops, B turns Body on and off, A starts an angle.</dd>
     </dl>
-    <p class="help-tip">Angles are measured flat on the screen. Knee and hip bend read true when the clip is filmed side-on; lean and angulation read true when it is filmed from in front or behind. Film at 60 frames a second for twice as many frames to step through. The bouncing ball is a sample to try the buttons on. Body needs one of your own clips.</p>
+    <p class="help-tip">Angles are measured flat on the screen. Knee and hip bend read true when the clip is filmed side-on; lean and angulation read true when it is filmed from in front or behind. Film at 60 frames a second for twice as many frames to step through. In the camera's settings, keep High efficiency video and HDR10+ video turned off: clips saved that way open here with no picture. The bouncing ball is a sample to try the buttons on. Body needs one of your own clips.</p>
   </div>
 </div>
 
@@ -468,6 +516,48 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
       p += bsize;
     }
     return null;
+  }
+
+  /* The picture's format, from the sample description (stsd). When a clip opens with no picture, this names
+     what the camera saved it as, so the message can say which camera setting to change. */
+  function readFormat(dv, stbl) {
+    const stsd = childBox(dv, stbl, 'stsd');
+    if (!stsd || stsd.body + 8 > stsd.end) return null;
+    const e = listBoxes(dv, stsd.body + 8, stsd.end)[0];
+    if (!e) return null;
+    const f = { tag: e.type, w: 0, h: 0, hdr: false, bits: 8 };
+    if (e.body + 78 > e.end) return f;
+    f.w = dv.getUint16(e.body + 24); f.h = dv.getUint16(e.body + 26);
+    for (const c of listBoxes(dv, e.body + 78, e.end)) {
+      if (c.type === 'colr' && c.body + 10 <= c.end && fourcc(dv, c.body) === 'nclx') {
+        const tc = dv.getUint16(c.body + 6);
+        if (tc === 16 || tc === 18) f.hdr = true; // PQ (HDR10, HDR10+) or HLG
+      } else if (c.type === 'hvcC' && c.body + 18 <= c.end) {
+        f.bits = 8 + (dv.getUint8(c.body + 17) & 7);
+      }
+    }
+    return f;
+  }
+  const isHevc = (f) => !!f && /^(hvc1|hev1)$/.test(f.tag);
+  const isDolby = (f) => !!f && /^(dvh1|dvhe|dva1|dvav)$/.test(f.tag);
+  function formatName(f) {
+    const t = f.tag;
+    const codec = isHevc(f) ? 'HEVC' : isDolby(f) ? 'Dolby Vision' : /^(avc1|avc3)$/.test(t) ? 'H.264'
+      : t === 'apv1' ? 'APV' : t === 'av01' ? 'AV1' : t === 'vp09' ? 'VP9' : t.trim();
+    const px = f.w * f.h;
+    const res = px >= 7680 * 4320 * 0.9 ? '8K ' : px >= 3840 * 2160 * 0.9 ? '4K ' : '';
+    const extra = isDolby(f) ? '' : f.hdr ? ' HDR' : f.bits > 8 ? ' 10-bit' : '';
+    return res + codec + extra;
+  }
+  // Said in place of the black picture when a clip opens but the browser can't draw its picture.
+  function noPictureText(f) {
+    const fix = 'For clips that work here, in Camera settings under Advanced video options, turn off High efficiency video and HDR10+ video. 8K always saves as HEVC, so film at FHD or UHD.';
+    if (!f) return "This clip's picture is in a format that can't be shown here, usually HEVC. " + fix;
+    const said = 'This clip is ' + formatName(f) + ', which can\u2019t be shown here. ';
+    if (isHevc(f)) return said + fix;
+    if (isDolby(f)) return said + 'On an iPhone, set Camera, Formats to Most Compatible and turn off HDR Video.';
+    if (/^(avc1|avc3)$/.test(f.tag)) return 'This clip opened, but its picture can\u2019t be shown on this device. Try one filmed at FHD or UHD.';
+    return said + 'Clips filmed in H.264 (Most compatible) work.';
   }
 
   async function readFrameTable(blob) {
@@ -547,6 +637,7 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
     return {
       times,
       fd,
+      format: readFormat(dv, stbl),
       lastDur: lastDelta / scale || fd,
       offsetGuess: delay + (mediaStart == null ? first / scale : (first - mediaStart) / scale)
     };
@@ -868,6 +959,9 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
       this.name = '';
       this.isSample = false;
       this.errorText = '';
+      // noPicture: the clip opened (frames, timings) but the browser can't draw its picture, so it would show black.
+      this.noPicture = false;
+      this.format = null;
       this.flipped = false;
       this.zoom = { s: 1, x: 0, y: 0 };
       this.reset();
@@ -901,6 +995,8 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
       v.addEventListener('pause', () => this.app.onPlayState(this));
       v.addEventListener('ended', () => this.app.onEnded(this));
       v.addEventListener('loadedmetadata', () => this.app.arrange());
+      // The picture turned up after all: drop the no-picture message.
+      v.addEventListener('resize', () => { if (this.noPicture && v.videoWidth) { this.noPicture = false; this.app.onPlayerState(this); } });
       // Fallback for when frame callbacks stop (no support, or a throttled page): follow the clock a few times a second.
       v.addEventListener('timeupdate', () => {
         if (this.state !== 'ready') return;
@@ -926,6 +1022,8 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
       this.resetZoom();
       this.name = name || 'Video';
       this.isSample = !!opts.sample;
+      this.noPicture = false;
+      this.format = null;
       this.state = 'loading';
       this.app.onPlayerState(this);
       if (this.url) URL.revokeObjectURL(this.url);
@@ -945,6 +1043,10 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
         this.app.onPlayerState(this);
         return false;
       }
+      // A clip whose picture the browser can't decode still opens: the sound and timings load and the picture
+      // stays black with no error. Its width reads 0, so say what is wrong in place of the black picture.
+      this.format = table ? table.format : null;
+      this.noPicture = !v.videoWidth;
       if (table && table.times.length > 1) {
         this.times = table.times; this.fd = table.fd; this.lastDur = table.lastDur; this.offset = table.offsetGuess; this.n = table.times.length;
       } else {
@@ -1148,10 +1250,13 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
           // a finger on a body dot or an angle point moves that point
           const h = this.state === 'ready' ? this.app.handleAt(this, lp) : null;
           if (h) { tap = null; g = { type: 'drag', h, id: e.pointerId }; this.app.startDrag(this, h); return; }
+          // Full picture: one finger across the picture steps frames; two fingers zoom and move the view.
+          if (this.app.full) { g = { type: 'slide', id: e.pointerId, p0: lp }; return; }
           g = { type: 'pan', x0: this.zoom.x, y0: this.zoom.y, p0: lp };
         } else if (pts.size === 2) {
           tap = null;
           if (g && g.type === 'drag') this.app.endDrag(this, g.h);
+          if (g && g.type === 'slide' && g.on) this.app.endSlide();
           const [a, b] = Array.from(pts.values());
           g = { type: 'pinch', s0: this.zoom.s, x0: this.zoom.x, y0: this.zoom.y, d0: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
         }
@@ -1163,6 +1268,18 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
         if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) tap = null;
         if (!g || this.state !== 'ready') return;
         if (g.type === 'drag') { if (e.pointerId === g.id) this.app.dragHandle(this, g.h, p); return; }
+        if (g.type === 'slide') {
+          if (e.pointerId !== g.id) return;
+          const dx = p.x - g.p0.x, dy = p.y - g.p0.y;
+          if (!g.on) {
+            if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy)) return;
+            g.on = this.app.startSlide(this);
+            g.x0 = p.x;
+            if (!g.on) { g = null; return; }
+          }
+          this.app.slideTo(this, g.on, p.x - g.x0);
+          return;
+        }
         if (g.type === 'pinch' && pts.size >= 2) {
           const [a, b] = Array.from(pts.values());
           const d = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
@@ -1180,9 +1297,11 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
         if (!pts.has(e.pointerId)) return;
         pts.delete(e.pointerId);
         if (g && g.type === 'drag' && e.pointerId === g.id) { this.app.endDrag(this, g.h); g = null; tap = null; return; }
+        if (g && g.type === 'slide' && e.pointerId === g.id) { if (g.on) this.app.endSlide(); g = null; }
         if (pts.size === 1) {
           const a = Array.from(pts.values())[0];
-          g = { type: 'pan', x0: this.zoom.x, y0: this.zoom.y, p0: a };
+          // after a pinch in full picture, the finger left behind does nothing until it lifts
+          g = this.app.full ? null : { type: 'pan', x0: this.zoom.x, y0: this.zoom.y, p0: a };
         } else if (pts.size === 0) {
           if (tap && e.type === 'pointerup' && performance.now() - tap.t < 400) this.app.onPaneTap(this, tap.p);
           tap = null; g = null;
@@ -1329,6 +1448,7 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
     players: [], active: 0, mode: 'single', linked: false, linkDelta: 0, loop: false,
     speed: 1, soundOn: false, queued: false, openTarget: null, tlDragging: false, toastTimer: 0, tipDismissed: false,
     bodyOn: false, sport: 'ski', angleArmed: false, bodyReadHtml: null,
+    full: false, fsByFull: false, slide: null, dockPos: null,
 
     init() {
       const el = this.el = {
@@ -1344,7 +1464,9 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
         linkRow: $('#linkRow'), link: $('#linkBtn'), linkHint: $('#linkHint'),
         tip: $('#fpsTip'), tipOk: $('#tipOk'),
         bodyBtn: $('#bodyBtn'), sportBtn: $('#sportBtn'), angleBtn: $('#angleBtn'), bodyClear: $('#bodyClear'), bodyRead: $('#bodyRead'),
-        help: $('#help'), helpClose: $('#helpClose'), toast: $('#toast')
+        help: $('#help'), helpClose: $('#helpClose'), toast: $('#toast'),
+        dock: $('#dock'), dockGrip: $('#dockGrip'), dkFrame: $('#dkFrame'), dkTime: $('#dkTime'), dkPlay: $('#dkPlay'),
+        dkSteps: $$('[data-dstep]'), dkSpeed: $('#dkSpeed'), dkExit: $('#dkExit')
       };
       this.players = el.panes.map((pane, i) => new Player(this, i, pane));
       this.jog = new Jog(this, el.jog);
@@ -1370,8 +1492,14 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
       el.helpClose.addEventListener('click', () => this.closeHelp());
       el.help.addEventListener('click', (e) => { if (e.target === el.help) this.closeHelp(); });
       el.file.addEventListener('change', () => this.onFiles(el.file.files));
-      el.fs.hidden = !(document.fullscreenEnabled && document.documentElement.requestFullscreen);
-      el.fs.addEventListener('click', () => this.toggleFullscreen());
+      el.fs.addEventListener('click', () => this.setFull(true));
+      el.dkExit.addEventListener('click', () => this.setFull(false));
+      el.dkPlay.addEventListener('click', () => this.togglePlay());
+      el.dkSteps.forEach(b => holdRepeat(b, () => this.step(+b.dataset.dstep)));
+      el.dkSpeed.addEventListener('click', () => this.setSpeed(SPEEDS[(SPEEDS.indexOf(this.speed) + 1) % SPEEDS.length]));
+      this.bindDock();
+      // The phone's back gesture leaves full screen; take that as leaving the full picture too.
+      document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && this.fsByFull) { this.fsByFull = false; if (this.full) this.setFull(false); } });
       el.play.addEventListener('click', () => this.togglePlay());
       el.steps.forEach(b => holdRepeat(b, () => this.step(+b.dataset.step)));
       el.speeds.forEach(b => b.addEventListener('click', () => this.setSpeed(+b.dataset.speed)));
@@ -1410,12 +1538,12 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
       document.addEventListener('keydown', (e) => this.onKey(e));
       document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('.tbtn,.viewport,#jog')) e.preventDefault(); });
       if (window.ResizeObserver) {
-        const ro = new ResizeObserver(() => { this.arrange(); this.players.forEach(p => p.refit()); this.jog.resize(); this.scheduleRender(); });
+        const ro = new ResizeObserver(() => { this.arrange(); this.players.forEach(p => p.refit()); this.jog.resize(); this.placeDock(); this.scheduleRender(); });
         ro.observe(el.stage);
         ro.observe(el.jog);
         el.panes.forEach(pn => ro.observe(pn));
       } else {
-        window.addEventListener('resize', () => { this.arrange(); this.jog.resize(); });
+        window.addEventListener('resize', () => { this.arrange(); this.jog.resize(); this.placeDock(); });
       }
       const recolor = () => { this.jog.readColors(); this.jog.draw(); };
       const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -1951,20 +2079,96 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
     /* sound, full screen, help, messages */
     toggleSound() { this.soundOn = !this.soundOn; this.applySound(); this.toast(this.soundOn ? 'Sound on' : 'Sound off'); this.scheduleRender(); },
     applySound() { const d = this.driver(); this.players.forEach(p => { p.video.muted = !(this.soundOn && p === d); }); },
-    toggleFullscreen() {
-      if (document.fullscreenElement) { const r = document.exitFullscreen(); if (r && r.catch) r.catch(() => {}); return; }
-      const r = document.documentElement.requestFullscreen();
-      if (r && r.catch) r.catch(() => this.toast("Full screen isn't available here."));
+    /* full picture: picture fills the screen, controls shrink to the floating bar */
+    setFull(on) {
+      on = !!on;
+      if (on === this.full) return;
+      this.full = on;
+      this.el.app.dataset.full = on ? 'on' : 'off';
+      document.documentElement.classList.toggle('is-full', on);
+      this.el.dock.hidden = !on;
+      if (on) {
+        // Hide the phone's status and navigation bars too where the browser allows it; the mode works without.
+        const de = document.documentElement;
+        if (!document.fullscreenElement && document.fullscreenEnabled && de.requestFullscreen) {
+          try {
+            const r = de.requestFullscreen();
+            this.fsByFull = true;
+            if (r && r.catch) r.catch(() => { this.fsByFull = false; });
+          } catch (e) { this.fsByFull = false; }
+        }
+        const seen = store.get('fullHint', 0);
+        if (seen < 3) { store.set('fullHint', seen + 1); this.toast('Slide a thumb across the picture to step frames. Two fingers to zoom.', 4500); }
+        requestAnimationFrame(() => this.placeDock());
+      } else {
+        if (this.fsByFull && document.fullscreenElement) { this.fsByFull = false; const r = document.exitFullscreen(); if (r && r.catch) r.catch(() => {}); }
+        if (this.slide) this.endSlide();
+        clearTimeout(this.toastTimer);
+        this.el.toast.classList.remove('show');
+        this.el.fs.focus();
+      }
+      this.arrange();
+      this.render();
+      requestAnimationFrame(() => { this.arrange(); this.players.forEach(p => p.refit()); this.jog.resize(); this.scheduleRender(); });
+    },
+    // Thumb across the picture: about 9 screen points a frame, so a short slide moves a frame or two.
+    startSlide(p) {
+      if (p.state !== 'ready' || p.busy) return null;
+      if (this.mode === 'compare' && p.idx !== this.active) this.setActive(p.idx);
+      const d = this.driver();
+      if (!d || d.state !== 'ready') return null;
+      this.pauseIfPlaying();
+      this.slide = { start: d.shown(), last: d.shown() };
+      return this.slide;
+    },
+    slideTo(p, sl, dx) {
+      const d = this.driver();
+      if (!d || sl !== this.slide) return;
+      const i = clamp(Math.round(sl.start + dx / 9), 0, d.n - 1);
+      if (i !== sl.last) { sl.last = i; this.seekAll(i); }
+    },
+    endSlide() { this.slide = null; this.scheduleRender(); },
+    // The bar keeps its place as a share of the free space, so it stays put when the phone turns.
+    placeDock() {
+      const dock = this.el.dock;
+      if (!this.full || dock.hidden) return;
+      if (!this.dockPos) { const sp = store.get('dockPos', null); this.dockPos = (sp && isFinite(sp.fx) && isFinite(sp.fy)) ? sp : { fx: 0.5, fy: 1 }; }
+      const b = this.el.stage.getBoundingClientRect(), r = dock.getBoundingClientRect(), m = 10;
+      const freeX = Math.max(0, b.width - r.width - 2 * m), freeY = Math.max(0, b.height - r.height - 2 * m);
+      dock.style.left = Math.round(b.left + m + clamp(this.dockPos.fx, 0, 1) * freeX) + 'px';
+      dock.style.top = Math.round(b.top + m + clamp(this.dockPos.fy, 0, 1) * freeY) + 'px';
+    },
+    bindDock() {
+      const grip = this.el.dockGrip, dock = this.el.dock;
+      let mv = null;
+      grip.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.preventDefault();
+        try { grip.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+        const r = dock.getBoundingClientRect();
+        mv = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+        grip.classList.add('is-moving');
+      });
+      grip.addEventListener('pointermove', (e) => {
+        if (!mv || e.pointerId !== mv.id) return;
+        const b = this.el.stage.getBoundingClientRect(), r = dock.getBoundingClientRect(), m = 10;
+        const freeX = Math.max(1, b.width - r.width - 2 * m), freeY = Math.max(1, b.height - r.height - 2 * m);
+        this.dockPos = { fx: clamp((e.clientX - mv.dx - b.left - m) / freeX, 0, 1), fy: clamp((e.clientY - mv.dy - b.top - m) / freeY, 0, 1) };
+        this.placeDock();
+      });
+      const done = (e) => { if (!mv || e.pointerId !== mv.id) return; mv = null; grip.classList.remove('is-moving'); store.set('dockPos', this.dockPos); };
+      grip.addEventListener('pointerup', done);
+      grip.addEventListener('pointercancel', done);
     },
     openHelp() { this.lastFocus = document.activeElement; this.el.help.hidden = false; this.el.helpClose.focus(); },
     closeHelp() { this.el.help.hidden = true; if (this.lastFocus && this.lastFocus.focus) this.lastFocus.focus(); },
     hideJogHint() { if (!this.el.jogHint.hidden) { this.el.jogHint.hidden = true; store.set('jogHintSeen', true); } },
-    toast(msg) {
+    toast(msg, ms) {
       const t = this.el.toast;
       t.textContent = msg;
       t.classList.add('show');
       clearTimeout(this.toastTimer);
-      this.toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
+      this.toastTimer = setTimeout(() => t.classList.remove('show'), ms || 2400);
     },
     onKey(e) {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -1992,7 +2196,8 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
         case 'c': case 'C': this.toggleCompare(); break;
         case 'b': case 'B': this.toggleBody(); break;
         case 'a': case 'A': this.toggleAngleTool(); break;
-        case 'Escape': if (this.angleArmed) this.toggleAngleTool(); else handled = false; break;
+        case 'v': case 'V': this.setFull(!this.full); break;
+        case 'Escape': if (this.angleArmed) this.toggleAngleTool(); else if (this.full) this.setFull(false); else handled = false; break;
         default: handled = false;
       }
       if (handled) e.preventDefault();
@@ -2012,7 +2217,13 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
       pane.classList.toggle('is-active', p.idx === this.active);
       pane.classList.toggle('is-flipped', p.flipped);
       hud.hidden = !ready;
-      msg.hidden = ready;
+      msg.hidden = ready && !p.noPicture;
+      msg.classList.toggle('is-nopic', ready && p.noPicture);
+      if (ready && p.noPicture) {
+        msg.querySelector('.msg-title').textContent = 'No picture';
+        msg.querySelector('.msg-text').textContent = noPictureText(p.format);
+        msg.querySelector('.msg-open').hidden = true;
+      }
       if (!ready) {
         const title = msg.querySelector('.msg-title'), text = msg.querySelector('.msg-text'), btn = msg.querySelector('.msg-open');
         if (p.state === 'loading') {
@@ -2089,6 +2300,17 @@ button.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink
       el.play.disabled = !ready;
       el.steps.forEach(b => { b.disabled = !ready; });
       el.speeds.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.speed === this.speed)));
+      el.fs.setAttribute('aria-pressed', String(this.full));
+      if (this.full) {
+        el.dkFrame.textContent = ready ? nf.format(i + 1) : '–';
+        el.dkTime.textContent = ready ? fmtSec(d.relTime(i), d.fps) + ' s' : '';
+        el.dkPlay.classList.toggle('is-playing', playing);
+        el.dkPlay.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+        el.dkPlay.disabled = !ready;
+        el.dkSteps.forEach(b => { b.disabled = !ready; });
+        el.dkSpeed.textContent = this.speed === 1 ? '1×' : '1/' + Math.round(1 / this.speed);
+        el.dkSpeed.setAttribute('aria-label', (SPEED_TEXT.get(this.speed) || '') + '. Tap for the next speed.');
+      }
       el.markA.disabled = !ready;
       el.markB.disabled = !ready;
       el.markA.classList.toggle('is-set', hasA);

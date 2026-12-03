@@ -1,5 +1,5 @@
 // Sport Replay offline support. Scope: /replay/ only.
-const CACHE = 'sport-replay-8f5eda5a9e';
+const CACHE = 'sport-replay-f63d5144e3';
 // Body tracking files (23 MB) live in their own cache, kept across page updates and never re-downloaded.
 const POSE_CACHE = 'replay-pose-1.1.1';
 const SHELL = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
