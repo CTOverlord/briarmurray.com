@@ -1,5 +1,5 @@
 // Sport Replay offline support. Scope: /replay/ only.
-const CACHE = 'sport-replay-f63d5144e3';
+const CACHE = 'sport-replay-ba57f3fd85';
 // Body tracking files (23 MB) live in their own cache, kept across page updates and never re-downloaded.
 const POSE_CACHE = 'replay-pose-1.1.1';
 const SHELL = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
@@ -31,7 +31,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith((async () => {
       const cache = await caches.open(CACHE);
       const saved = await cache.match('./');
-      const fresh = fetch(req).then((res) => { if (res.ok) cache.put('./', res.clone()); return res; });
+      const fresh = fetch(req, { cache: 'no-cache' }).then((res) => { if (res.ok) cache.put('./', res.clone()); return res; });
       if (saved) { e.waitUntil(fresh.catch(() => {})); return saved; }
       try { return await fresh; } catch (err) { return Response.error(); }
     })());
