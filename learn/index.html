@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en-NZ">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Briar's Learning</title>
+<meta name="theme-color" content="#1f78d1">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css?v=c959b1c410">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/today"><span class="logo" aria-hidden="true"></span><span id="brand-name">Learning</span></a>
+  <nav class="tabs" id="tabs" aria-label="Sections">
+    <a href="#/today" data-tab="today"><span class="ti ti-today" aria-hidden="true"></span>Today</a>
+    <a href="#/map" data-tab="map"><span class="ti ti-map" aria-hidden="true"></span>Map</a>
+    <a href="#/games" data-tab="games"><span class="ti ti-games" aria-hidden="true"></span>Games</a>
+    <a href="#/plan" data-tab="plan"><span class="ti ti-plan" aria-hidden="true"></span>Plan</a>
+    <a href="#/me" data-tab="me"><span class="ti ti-me" aria-hidden="true"></span>Me</a>
+  </nav>
+  <div class="top-right"><span id="xp-pill" class="xp-pill" hidden></span><button id="sync-pill" class="sync-pill" type="button" data-action="sync-now" hidden></button></div>
+</header>
+<main id="app" tabindex="-1"><p class="loading">Loading&hellip;</p></main>
+<div id="sheet" class="sheet" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="app.js?v=c959b1c410"></script>
+</body>
+</html>

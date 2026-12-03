@@ -1,0 +1,2363 @@
+/* Briar's Learning: Cambridge Lower Secondary maths and science, one short session a day.
+   Laptop first, fine on a phone. Everything works offline: progress lives in this browser and is copied to a
+   Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
+'use strict';
+
+const VERSION = 'c959b1c410';
+const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
+  parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run' };
+const INTERVALS = [1, 3, 7, 14, 30, 60]; // days until a skill comes back, by box (1 to 6)
+const GOAL = 100;                          // XP a day for the daily goal
+const WARMUP = 4, PRACTICE_N = 8, BOSS_N = 10, BOSS_EVERY = 3;
+const XP = { right: 10, second: 5, lesson: 20, lab: 50, teach: 20, dad: 20, boss: 30, fact: 2, probe: 5, start: 50,
+  twin: 5, own: 5, goal: 20, practice: 20 };
+
+let COURSE = null, S = null, MODE = 'student', RUN = null;
+const LESSONS = {};
+let META = {};
+let hadController = false, updateWaiting = false;
+
+/* ---------------- small helpers ---------------- */
+const app = () => document.getElementById('app');
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseISO = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const today = () => isoDate(new Date());
+const addDays = (s, n) => { const d = parseISO(s); d.setDate(d.getDate() + n); return isoDate(d); };
+const daysBetween = (a, b) => Math.round((parseISO(b) - parseISO(a)) / 86400000);
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const fmt = (s, withYear) => { const d = parseISO(s); return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${withYear ? ' ' + d.getFullYear() : ''}`; };
+const fmtDM = (s) => { const d = parseISO(s); return `${d.getDate()} ${MONTHS[d.getMonth()]}`; };
+const fmtTime = (ts) => { const d = new Date(ts); let h = d.getHours(); const ap = h >= 12 ? 'pm' : 'am'; h = h % 12 || 12; return `${h}:${pad(d.getMinutes())}${ap}`; };
+const ago = (ts) => {
+  if (!ts) return 'never';
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return 'just now'; if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60); if (h < 24) return `${h} hour${h === 1 ? '' : 's'} ago`;
+  const d = Math.round(h / 24); return `${d} day${d === 1 ? '' : 's'} ago`;
+};
+const pct = (a, b) => (b ? Math.round((100 * a) / b) : null);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const plural = (n, w, ws) => `${n} ${n === 1 ? w : ws || w + 's'}`;
+function shuffle(a) { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; }
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const weekStart = (s) => { const d = parseISO(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return isoDate(d); };
+const isoWd = (s) => ((parseISO(s).getDay() + 6) % 7) + 1; // Monday 1 to Sunday 7
+const plain = (h) => { const d = document.createElement('div'); d.innerHTML = h || ''; return (d.textContent || '').trim(); };
+
+let toastTimer = null;
+function toast(msg, action) {
+  const t = document.getElementById('toast');
+  t.innerHTML = `<span>${esc(msg)}</span>` + (action ? `<button type="button">${esc(action.label)}</button>` : '');
+  if (action) t.querySelector('button').onclick = () => { t.classList.remove('show'); guard(action.fn)(); };
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 6000 : 3200);
+}
+function guard(fn) {
+  return (...args) => {
+    try { const r = fn(...args); if (r && r.catch) r.catch(report); return r; } catch (e) { report(e); }
+  };
+}
+function report(e) { console.error(e); toast('Something went wrong: ' + (e && e.message ? e.message : e)); }
+// a button that needs a second tap to do something big (never a browser pop-up)
+let armTimer = null;
+function armed(el, msg) {
+  if (el.dataset.armed === '1') { el.dataset.armed = ''; clearTimeout(armTimer); return true; }
+  document.querySelectorAll('[data-armed="1"]').forEach((x) => { x.dataset.armed = ''; x.textContent = x.dataset.label; });
+  el.dataset.label = el.textContent; el.dataset.armed = '1'; el.textContent = msg || 'Tap again to confirm';
+  clearTimeout(armTimer);
+  armTimer = setTimeout(() => { if (el.dataset.armed === '1') { el.dataset.armed = ''; el.textContent = el.dataset.label; } }, 4000);
+  return false;
+}
+
+async function loadJSON(url) {
+  const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'v=' + VERSION);
+  if (!r.ok) throw new Error(`Could not load ${url}`);
+  return r.json();
+}
+async function getLesson(id) {
+  if (!LESSONS[id]) LESSONS[id] = await loadJSON(`lessons/${id}.json`);
+  return LESSONS[id];
+}
+
+/* ---------------- state ---------------- */
+function blankState() {
+  return { v: 1, created: Date.now(), updatedAt: 0,
+    profile: { name: 'Briar', theme: '', avatar: '', frame: '', colour: '', readAloud: false, timer: false,
+      tables: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], factMode: 'x', daysOff: [], swap: '' },
+    place: { maths: {}, science: {} }, // starting point answers, by part
+    lessons: {},  // id -> { done, known (from the starting point), back (sent back after misses), t, date, right, total }
+    review: {},   // id -> { box, best, due, n, miss, t }
+    facts: {},    // times-table fact -> { n, r, row, t }
+    labs: {},     // lesson id -> { predict, results, after, conclusion, done, t }
+    best: {},     // fluency personal bests -> { secs, t }
+    log: [],      // everything she does that earns XP: { id, t, date, kind, xp, counts, ... }
+    misses: [], followups: [], flags: [] };
+}
+function loadState() {
+  try {
+    const raw = localStorage.getItem(LS.state);
+    if (raw) { const s = JSON.parse(raw); const b = blankState(); return Object.assign(b, s, { profile: Object.assign(b.profile, s.profile || {}), place: Object.assign(b.place, s.place || {}) }); }
+  } catch (e) { console.error(e); }
+  return blankState();
+}
+function save(sync = true) {
+  S.updatedAt = Date.now();
+  localStorage.setItem(LS.state, JSON.stringify(S));
+  if (!syncMeta().dirtySince) setSyncMeta({ dirtySince: S.updatedAt });
+  // mid-lesson saves go to the sheet at most every 30 seconds; the end of a lesson or game sends at once
+  if (sync) scheduleSync(); else scheduleSync(30000, true);
+  paintXP();
+}
+const syncMeta = () => { try { return JSON.parse(localStorage.getItem(LS.sync)) || {}; } catch (e) { return {}; } };
+const setSyncMeta = (m) => { localStorage.setItem(LS.sync, JSON.stringify(Object.assign(syncMeta(), m))); paintSyncPill(); };
+const hasProgress = (s) => !!(s && (((s.log || []).length) || Object.keys(s.lessons || {}).length || (s.profile && s.profile.theme)));
+const logRec = (id, st = S) => (st.log || []).find((x) => x.id === id);
+
+/* ---------------- the calendar ---------------- */
+// term days have a planned session (Mon, Wed, Fri maths; Tue, Thu science); everything else is optional
+function dayInfo(d) {
+  const c = COURSE.cal, wd = isoWd(d);
+  if (d < c.fullStart) return { kind: 'summer', label: c.summer.label, light: c.lightDays.includes(wd) };
+  const ph = c.publicHolidays.find((p) => p.date === d);
+  if (ph) return { kind: 'public', label: ph.label };
+  const hol = c.holidays.find((h) => d >= h.from && d <= h.to);
+  if (hol) return { kind: 'holiday', label: hol.label, light: c.lightDays.includes(wd) };
+  if (wd >= 6) return { kind: 'weekend', label: 'Weekend' };
+  if (d > c.planEnd) return { kind: 'holiday', label: 'Summer holidays', light: c.lightDays.includes(wd) };
+  return { kind: 'term', subject: c.pattern[String(wd)] };
+}
+const dayOff = (d, st = S) => (st.profile.daysOff || []).includes(d);
+const plannedDay = (d, st = S) => dayInfo(d).kind === 'term' && !dayOff(d, st);
+const SUBJ = { maths: 'Maths', science: 'Science' };
+const other = (s) => (s === 'maths' ? 'science' : 'maths');
+
+/* ---------------- lessons and the starting point ---------------- */
+const lessonMeta = (id) => META[id];
+const subjLessons = (s) => COURSE.lessons.filter((l) => l.subject === s);
+const isDone = (id, st = S) => !!(st.lessons[id] && st.lessons[id].done);
+const isKnown = (id, st = S) => !!(st.lessons[id] && st.lessons[id].known && !st.lessons[id].done);
+const isLearnt = (id, st = S) => isDone(id, st) || isKnown(id, st);
+const nextLesson = (s, st = S) => subjLessons(s).find((l) => !isLearnt(l.id, st));
+const unitOf = (id) => COURSE.units.find((u) => u.id === (META[id] || {}).unit) || { title: '' };
+const lessonNo = (id) => Number(String(id).slice(1));
+const parts = (s) => ((COURSE.placement || {})[s] || { parts: [] }).parts;
+const partRec = (s, i, st = S) => (st.place[s] || {})[i];
+const partDone = (s, i, st = S) => !!(partRec(s, i, st) && partRec(s, i, st).done);
+function firstCovered(s, i) {
+  const ids = new Set(parts(s)[i].probes.flatMap((p) => p.lessons));
+  return subjLessons(s).findIndex((l) => ids.has(l.id));
+}
+// the starting point comes first in each subject; a later part waits until she reaches the lessons it asks about
+function placementDue(s, st = S) {
+  const ps = parts(s);
+  for (let i = 0; i < ps.length; i++) {
+    if (partDone(s, i, st)) continue;
+    if (i === 0) return 0;
+    const nx = nextLesson(s, st);
+    const pos = nx ? subjLessons(s).indexOf(nx) : Infinity;
+    if (pos >= firstCovered(s, i)) return i;
+  }
+  return null;
+}
+function applyPlacement(s, st = S) {
+  const by = {};
+  parts(s).forEach((p, i) => p.probes.forEach((pr) => pr.lessons.forEach((l) => (by[l] = by[l] || []).push([i, pr.id]))));
+  const known = [];
+  for (const [lid, list] of Object.entries(by)) {
+    if (!list.every(([i]) => partDone(s, i, st))) continue; // wait until every part that asks about it is done
+    if (!list.every(([i, pid]) => (partRec(s, i, st).ans || {})[pid] === 'right')) continue;
+    const rec = st.lessons[lid];
+    if (rec && (rec.done || rec.back || rec.known)) continue;
+    st.lessons[lid] = Object.assign(rec || {}, { known: true, t: Date.now(), date: today() });
+    if (!st.review[lid]) st.review[lid] = { box: 1, best: 1, due: addDays(today(), 3), n: 0, miss: 0, t: Date.now() };
+    known.push(lid);
+  }
+  return known;
+}
+
+/* ---------------- XP, levels, unlocks ---------------- */
+const xpTotal = (st = S) => (st.log || []).reduce((a, x) => a + (x.xp || 0), 0);
+const xpOn = (d, st = S) => (st.log || []).filter((x) => x.date === d).reduce((a, x) => a + (x.xp || 0), 0);
+function levelOf(xp) {
+  let L = 1, need = 100;
+  while (xp >= need) { xp -= need; L++; need = 100 + 50 * (L - 1); }
+  return { level: L, into: xp, need };
+}
+const THEMES = {
+  cricket: { name: 'Cricket', icon: '🏏', accent: '#c8452c', journey: 'Your cricket season', start: 'First ball', end: 'Season trophy', endIcon: '🏆', boss: 'The final over', bossIcon: '🏏', marks: ['🏏', '🧢', '🏟️', '⭐'], blurb: 'Every lesson is a ball faced. Build an innings all year.' },
+  ski: { name: 'Skiing', icon: '⛷️', accent: '#1f78d1', journey: 'Your ski season', start: 'First chairlift', end: 'The summit', endIcon: '🏔️', boss: 'The black run', bossIcon: '⛷️', marks: ['🎿', '❄️', '🚡', '🏂'], blurb: 'Every lesson takes you further up the mountain.' },
+  space: { name: 'Space', icon: '🚀', accent: '#6a4bd8', journey: 'Your space mission', start: 'Lift-off', end: 'A new planet', endIcon: '🪐', boss: 'The asteroid field', bossIcon: '☄️', marks: ['🛰️', '🌙', '⭐', '🚀'], blurb: 'Every lesson is a step across the solar system.' },
+  ocean: { name: 'Ocean', icon: '🐬', accent: '#0e8f96', journey: 'Your ocean voyage', start: 'Setting sail', end: 'Treasure island', endIcon: '🏝️', boss: 'The deep dive', bossIcon: '🐙', marks: ['🐚', '🐠', '⛵', '🐋'], blurb: 'Every lesson is a sea mile on the way to the island.' },
+};
+const theme = (st = S) => THEMES[(st && st.profile.theme) || 'ski'] || THEMES.ski;
+const STARTER_AVATARS = ['🦊', '🐧', '🐶', '🐱', '🐼', '🐨', '🦘', '🐸'];
+const UNLOCKS = [
+  { level: 2, kind: 'avatar', id: '🦉', name: 'Owl' },
+  { level: 3, kind: 'colour', id: '#0e8f96', name: 'Lake teal' },
+  { level: 4, kind: 'avatar', id: '🐬', name: 'Dolphin' },
+  { level: 5, kind: 'frame', id: 'silver', name: 'Silver frame' },
+  { level: 6, kind: 'avatar', id: '🦄', name: 'Unicorn' },
+  { level: 7, kind: 'colour', id: '#7a4fd6', name: 'Night sky purple' },
+  { level: 8, kind: 'avatar', id: '🐉', name: 'Dragon' },
+  { level: 9, kind: 'colour', id: '#d9480f', name: 'Sunset orange' },
+  { level: 10, kind: 'frame', id: 'gold', name: 'Gold frame' },
+  { level: 12, kind: 'avatar', id: '🦁', name: 'Lion' },
+  { level: 14, kind: 'colour', id: '#c2255c', name: 'Raspberry' },
+  { level: 16, kind: 'avatar', id: '🐙', name: 'Octopus' },
+  { level: 18, kind: 'avatar', id: '🦅', name: 'Eagle' },
+  { level: 20, kind: 'frame', id: 'rainbow', name: 'Rainbow frame' },
+  { level: 25, kind: 'avatar', id: '🐯', name: 'Tiger' },
+  { level: 30, kind: 'avatar', id: '👑', name: 'Crown' },
+];
+const unlockedAt = (lvl) => UNLOCKS.filter((u) => u.level <= lvl);
+function applyLook(st = S) {
+  const acc = (st.profile.colour && /^#[0-9a-f]{6}$/i.test(st.profile.colour)) ? st.profile.colour : theme(st).accent;
+  document.documentElement.style.setProperty('--accent', acc);
+  const mt = document.querySelector('meta[name="theme-color"]');
+  if (mt) mt.setAttribute('content', acc);
+}
+function avatarHTML(st = S, size) {
+  const f = st.profile.frame ? ` f-${st.profile.frame}` : '';
+  return `<span class="avatar${f}"${size ? ` style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.55)}px"` : ''}><span class="emo">${esc(st.profile.avatar || theme(st).icon)}</span></span>`;
+}
+
+/* ---------------- streak ---------------- */
+// a day counts when she finishes a session (a lesson, a starting point part, a practice session, a boss round or a kitchen lab)
+const STREAK_RULES = 'A day counts when you finish a session: a lesson, a starting point, a practice session, a boss round or a kitchen lab. School days in term are the planned days. Weekends, holidays, public holidays and any day you take off never break your streak, and a session on one of those days adds a bonus day.';
+const STREAK_MILESTONES = { 3: 'Three in a row. Nice start.', 5: 'Five days. The habit is forming.', 10: 'Double figures.', 15: 'Fifteen. That is a proper run.', 20: 'Twenty days in a row.', 30: 'Thirty. That is a month of learning.', 50: 'Fifty days. Seriously impressive.', 75: 'Seventy-five.', 100: 'One hundred days in a row.', 150: '150 days.', 200: '200 days.' };
+function streakDays(st = S) {
+  const days = new Set();
+  for (const x of st.log || []) if (x.counts) days.add(x.date);
+  return days;
+}
+function streakInfo(st = S) {
+  const t = today(), days = streakDays(st), first = [...days].sort()[0];
+  let now = 0, best = 0;
+  if (first) {
+    for (let d = first, g = 0; d <= t && g < 4000; d = addDays(d, 1), g++) {
+      if (days.has(d)) { now++; if (now > best) best = now; }
+      else if (d < t && plannedDay(d, st)) now = 0; // a missed school day ends the run; today is not over yet
+    }
+  }
+  return { now, best, days, today: days.has(t), todayPlanned: plannedDay(t, st) };
+}
+const nextMilestone = (n) => Object.keys(STREAK_MILESTONES).map(Number).find((m) => m > n);
+const flame = (n) => `<svg class="flame${n ? '' : ' cold'}" viewBox="0 0 24 24" aria-hidden="true"><path class="o" d="M12 1.5C12.8 4.6 15.6 6.6 17.3 9.3c1.8 2.8 2.1 6.6.1 9.4-1.9 2.8-5.7 3.9-8.8 2.6C5.4 20 3.6 16.4 4.5 13c.5-2 1.9-3.6 3.3-5 .1 1.6.8 3 2 3.7C9.5 8 10.4 4.4 12 1.5z"/><path class="i" d="M12.3 11.2c1.3 1.5 2.9 3 2.8 5.2-.1 2.2-1.9 3.8-3.9 3.6-2-.2-3.3-2.2-2.8-4.1.3-1.1 1.1-2 1.8-2.8.2.8.7 1.5 1.4 1.8-.4-1.3-.1-2.6.7-3.7z"/></svg>`;
+const DAY_WORDS = { done: 'done', off: 'day off', rest: 'no session planned', todo: 'to do today', missed: 'missed', plan: 'planned', optional: 'optional' };
+function dayState(d, st, info, t) {
+  if (info.days.has(d)) return 'done';
+  const di = dayInfo(d);
+  if (dayOff(d, st) && di.kind === 'term') return 'off';
+  if (di.kind !== 'term') return di.light && d >= t ? 'optional' : 'rest';
+  if (d === t) return 'todo';
+  return d < t ? 'missed' : 'plan';
+}
+
+/* ---------------- reviews: every learnt skill comes back to be practised ---------------- */
+function scheduleReview(id, right, st = S) {
+  const t = today(), r = st.review[id] || { box: 1, best: 1, n: 0, miss: 0 };
+  r.n = (r.n || 0) + 1;
+  if (right) {
+    r.box = Math.min((r.box || 1) + 1, INTERVALS.length);
+    r.best = Math.max(r.best || 1, r.box);
+    r.due = addDays(t, INTERVALS[r.box - 1]);
+  } else {
+    r.box = 1; r.miss = (r.miss || 0) + 1; r.due = addDays(t, 1);
+    const l = st.lessons[id];
+    if (l && l.known && !l.done && r.miss >= 2) { l.known = false; l.back = true; l.t = Date.now(); } // the starting point was too kind
+  }
+  r.t = Date.now(); r.last = t;
+  st.review[id] = r;
+}
+function dueReviews(limit, st = S, exclude) {
+  const t = today();
+  return Object.entries(st.review)
+    .filter(([id, r]) => r.due && r.due <= t && META[id] && META[id].ready && isLearnt(id, st) && id !== exclude)
+    .sort((a, b) => a[1].due.localeCompare(b[1].due) || (a[1].box || 1) - (b[1].box || 1))
+    .slice(0, limit).map(([id]) => id);
+}
+function stars(id, st = S) {
+  if (!isLearnt(id, st)) return 0;
+  const r = st.review[id], best = r ? r.best || 1 : 1;
+  return best >= 3 ? 3 : best >= 2 ? 2 : 1;
+}
+const kept = (id, st = S) => !!(st.review[id] && (st.review[id].best || 0) >= 5);
+const needsPolish = (id, st = S) => !!(st.review[id] && st.review[id].box === 1 && (st.review[id].best || 0) >= 2);
+const starsHTML = (n) => `<span class="stars" aria-label="${n} of 3 stars">${[1, 2, 3].map((k) => (k <= n ? '★' : '<span class="off">★</span>')).join('')}</span>`;
+
+/* ---------------- sync with the progress sheet ---------------- */
+let syncTimer = null, syncing = false, syncAgain = false, syncFails = 0;
+const studentKey = () => localStorage.getItem(LS.key);
+const parentKey = () => localStorage.getItem(LS.parent);
+function scheduleSync(ms = 2500, slow = false) {
+  if (slow && syncTimer) return; // a send is already on its way, and a slow one never pushes it back
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => { syncTimer = null; syncNow(); }, ms);
+}
+function paintSyncPill() {
+  const p = document.getElementById('sync-pill');
+  if (!p || MODE !== 'student' || !COURSE) return;
+  if (!COURSE.api || !studentKey()) { p.hidden = false; p.className = 'sync-pill off'; p.textContent = 'This laptop only'; return; }
+  const m = syncMeta();
+  p.hidden = false;
+  if (m.lastOk && (!m.dirtySince || m.lastOk >= m.dirtySince)) { p.className = 'sync-pill ok'; p.textContent = 'Saved'; }
+  else { p.className = 'sync-pill wait'; p.textContent = navigator.onLine ? 'Saving…' : 'Offline'; }
+}
+function mergeStates(a, b) {
+  if (!a || !hasProgress(a)) return Object.assign(blankState(), clone(b));
+  if (!b || !hasProgress(b)) return clone(a);
+  const aNewer = (a.updatedAt || 0) >= (b.updatedAt || 0);
+  const base = Object.assign(blankState(), clone(aNewer ? a : b)), oth = aNewer ? b : a;
+  const later = (x, y) => !x || (y.t || 0) > (x.t || 0);
+  for (const [id, l] of Object.entries(oth.lessons || {})) {
+    const m = base.lessons[id];
+    if (!m || (!m.done && l.done) || (!!m.done === !!l.done && later(m, l))) base.lessons[id] = l;
+  }
+  for (const k of ['review', 'facts', 'labs', 'best']) {
+    base[k] = base[k] || {};
+    for (const [id, r] of Object.entries(oth[k] || {})) if (later(base[k][id], r)) base[k][id] = r;
+  }
+  for (const s of ['maths', 'science']) {
+    const bp = (base.place[s] = base.place[s] || {});
+    for (const [i, p] of Object.entries((oth.place || {})[s] || {})) {
+      const m = bp[i];
+      if (!m || (!m.done && p.done) || (!!m.done === !!p.done && later(m, p))) bp[i] = p;
+    }
+  }
+  // every entry from both copies; for the same id the newer copy's entry wins
+  const union = (x = [], y = []) => { const m = new Map(); y.concat(x).forEach((e) => m.set(e.id, e)); return [...m.values()].sort((p, q) => (p.t || 0) - (q.t || 0)); };
+  for (const k of ['log', 'misses', 'followups', 'flags']) base[k] = union(base[k], oth[k]);
+  base.profile.daysOff = [...new Set([...(base.profile.daysOff || []), ...(((oth.profile || {}).daysOff) || [])])].sort();
+  base.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
+  return base;
+}
+// Google's script now and then never answers a request at all, so every call gives up after a while
+// (20 seconds to read, 30 to save) and the caller tries again, rather than waiting minutes on the browser
+async function api(method, payload) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), method === 'GET' ? 20000 : 30000);
+  try {
+    const r = method === 'GET'
+      ? await fetch(`${COURSE.api}?a=get&k=${encodeURIComponent(payload.k)}`, { cache: 'no-store', signal: ctl.signal })
+      : await fetch(COURSE.api, { method: 'POST', body: JSON.stringify(payload), signal: ctl.signal });
+    return await r.json();
+  } catch (e) {
+    throw ctl.signal.aborted ? new Error('the sheet took too long to answer') : e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function syncNow(opts = {}) {
+  if (!COURSE || !S || MODE !== 'student' || !COURSE.api || !studentKey()) { paintSyncPill(); return; }
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  const sentAt = S.updatedAt;
+  setSyncMeta({ lastTry: Date.now(), dirtySince: syncMeta().dirtySince || S.updatedAt });
+  try {
+    const j = await api('POST', { k: studentKey(), state: S, summary: buildSummary(S) });
+    if (!j.ok) throw new Error(j.error || 'not saved');
+    syncFails = 0;
+    if (j.newer && j.state) {
+      S = mergeStates(S, j.state); save(false); syncAgain = true;
+    } else if (S.updatedAt === sentAt) {
+      setSyncMeta({ lastOk: Date.now(), dirtySince: 0, error: '' });
+    } else {
+      setSyncMeta({ lastOk: Date.now(), error: '' }); syncAgain = true; // changed while saving: send again
+    }
+    if (opts.loud) toast('Progress saved to the sheet.');
+  } catch (e) {
+    setSyncMeta({ error: String(e.message || e) });
+    syncFails++;
+    if (opts.loud) toast(navigator.onLine ? 'Could not reach the sheet. It will try again.' : 'Offline. It will save when you are back online.');
+  } finally {
+    syncing = false;
+    if (syncAgain) { syncAgain = false; scheduleSync(1500); }
+    // a save that failed tries again by itself after 10 seconds, then 20, 40 and so on, never more than 5 minutes apart
+    // (offline, the 'online' event sends it instead)
+    else if (syncFails && navigator.onLine) scheduleSync(Math.min(300000, 10000 * 2 ** (syncFails - 1)), true);
+  }
+}
+async function pullAndMerge() {
+  if (!COURSE || !S || !COURSE.api || !studentKey()) return;
+  try {
+    const j = await api('GET', { k: studentKey() });
+    if (j.ok && j.state) {
+      const before = JSON.stringify(S);
+      S = mergeStates(S, j.state);
+      if (JSON.stringify(S) !== before) { localStorage.setItem(LS.state, JSON.stringify(S)); if (!RUN) route(); }
+    }
+  } catch (e) { /* offline is fine */ }
+  syncNow();
+}
+
+/* ---------------- questions: drawing, checking, help after a miss ---------------- */
+
+/* the number line the lessons ask for with [[nl ...]] and generated questions carry as q.dg */
+let DG_N = 0;
+function drawNL(d) {
+  const lo = d.lo, hi = d.hi, step = d.step || 1, dp = d.dp || 0;
+  const jumps = d.jumps || [], marks = d.marks || [];
+  const W = 640, P = 28, n = Math.round((hi - lo) / step);
+  const lift = jumps.length ? 34 + 16 * Math.min(jumps.length, 3) : 22;
+  const y = lift + 14, H = y + 42;
+  const x = (v) => P + ((v - lo) / (hi - lo)) * (W - 2 * P);
+  const lab = (v) => { let s = Number(v).toFixed(dp); if (Number(s) === 0) s = (0).toFixed(dp); return s.startsWith('-') ? '−' + s.slice(1) : s; };
+  const every = n <= 20 ? 1 : n <= 40 ? 2 : 5;
+  const id = 'nl' + (++DG_N);
+  let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Number line from ${lab(lo)} to ${lab(hi)}">`;
+  s += `<defs><marker id="${id}-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-m" d="M0 0L10 5L0 10z"/></marker>`
+    + `<marker id="${id}-n" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-w" d="M0 0L10 5L0 10z"/></marker>`
+    + `<marker id="${id}-e" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>`;
+  s += `<line class="arrow" x1="${P - 18}" y1="${y}" x2="${W - P + 18}" y2="${y}" marker-start="url(#${id}-e)" marker-end="url(#${id}-e)"/>`;
+  for (let i = 0; i <= n; i++) {
+    const v = lo + i * step, X = x(v), big = i % every === 0;
+    s += `<line class="ln-thin" x1="${X}" y1="${y - (big ? 7 : 4)}" x2="${X}" y2="${y + (big ? 7 : 4)}"/>`;
+    if (big) s += `<text class="lbl-s mid" text-anchor="middle" x="${X}" y="${y + 26}">${lab(v)}</text>`;
+  }
+  if (lo < 0 && hi > 0 && Number.isInteger(step)) s += `<line class="ln" x1="${x(0)}" y1="${y - 9}" x2="${x(0)}" y2="${y + 9}"/>`;
+  let pos = d.from, level = 0;
+  for (const j of jumps) {
+    const a = x(pos), b = x(pos + j), h = 20 + 14 * (level % 3), right = j > 0;
+    s += `<path class="${right ? 'jump' : 'jump-neg'}" d="M${a} ${y - 4} Q${(a + b) / 2} ${y - 4 - 2 * h} ${b} ${y - 4}" marker-end="url(#${id}-${right ? 'm' : 'n'})"/>`;
+    s += `<text class="${right ? 'lbl-m' : 'lbl-w'}" text-anchor="middle" x="${(a + b) / 2}" y="${y - 8 - h}">${right ? '+' : '−'}${lab(Math.abs(j))}</text>`;
+    pos += j; level++;
+  }
+  for (const m of marks) s += `<circle class="dot" cx="${x(m)}" cy="${y}" r="5"/><text class="lbl-b" text-anchor="middle" x="${x(m)}" y="${y - 12}">${lab(m)}</text>`;
+  if (d.from != null) s += `<circle class="acc-fill" cx="${x(d.from)}" cy="${y}" r="6"/>`;
+  if (jumps.length) s += `<circle class="dot" cx="${x(pos)}" cy="${y}" r="6"/>`;
+  return s + '</svg>';
+}
+function drawDiagrams(root) {
+  (root || document).querySelectorAll('figure.dgjs:not(.drawn)').forEach((f) => {
+    try {
+      const d = JSON.parse(f.dataset.dg);
+      if (d.k === 'nl') f.insertAdjacentHTML('afterbegin', drawNL(d));
+      f.classList.add('drawn');
+    } catch (e) { console.error(e); }
+  });
+}
+const dgFigure = (d, cap) => (d ? `<figure class="dg">${drawNL(d)}${cap ? `<figcaption>${esc(cap)}</figcaption>` : ''}</figure>` : '');
+
+/* ---------------- reading answers ---------------- */
+const gcd = (a, b) => { a = Math.abs(a); b = Math.abs(b); while (b) [a, b] = [b, a % b]; return a; };
+function parseNum(raw, unit) {
+  let s = String(raw == null ? '' : raw).trim().replace(/[−–—]/g, '-').replace(/\s+/g, ' ');
+  if (unit) { const u = unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); s = s.replace(new RegExp('\\s*' + u + '$', 'i'), ''); }
+  s = s.replace(/^\$\s*/, '').replace(/\s*(°c|°|cm²|cm³|m²|m³|km|cm|mm|kg|mL|ml|g|m|l|dollars?|degrees|%)$/i, '').trim();
+  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+  if (/^-?\d{1,3}( \d{3})+(\.\d+)?$/.test(s)) s = s.replace(/ /g, '');
+  let m = s.match(/^(-?)(\d+) (\d+) ?\/ ?(\d+)$/);
+  if (m) {
+    const w = +m[2], fn = +m[3], fd = +m[4];
+    if (!fd) return null;
+    const sign = m[1] ? -1 : 1;
+    return { n: sign * (w * fd + fn), d: fd, isFrac: true, mixed: true, fn, fd, dp: 0, src: s };
+  }
+  m = s.match(/^(-?\d+) ?\/ ?(-?\d+)$/);
+  if (m) {
+    const fn = +m[1], fd = +m[2];
+    if (!fd) return null;
+    return { n: fd < 0 ? -fn : fn, d: Math.abs(fd), isFrac: true, fn: Math.abs(fn), fd: Math.abs(fd), dp: 0, src: s };
+  }
+  m = s.match(/^([-+]?)(\d*)(?:\.(\d+))?$/);
+  if (m && (m[2] || m[3])) {
+    const dec = m[3] || '', d = Math.pow(10, dec.length);
+    const n = (Number(m[2] || '0') * d + Number(dec || '0')) * (m[1] === '-' ? -1 : 1);
+    return { n, d, isFrac: false, dp: dec.length, src: s };
+  }
+  return null;
+}
+const ratEq = (a, b) => a.n * b.d === b.n * a.d;
+function checkNum(q, raw) {
+  const v = parseNum(raw, q.unit);
+  if (!v) return { bad: true, empty: !String(raw || '').trim() };
+  const a = parseNum(q.a);
+  if (ratEq(v, a)) {
+    const f = q.form;
+    if (f === 'int' && (v.isFrac || v.dp)) return { ok: false, formMsg: 'Right amount. Write it as a whole number.' };
+    if (f && f.startsWith('dp')) {
+      const k = Number(f.slice(2));
+      if (v.isFrac || v.dp !== k) return { ok: false, formMsg: `Right amount. Now write it with exactly ${plural(k, 'decimal place')}.` };
+    }
+    if (f === 'simplest' && v.isFrac && gcd(v.fn, v.fd) !== 1) return { ok: false, formMsg: 'Right amount. Can you simplify the fraction?' };
+    if (f === 'frac' && !v.isFrac && a.d !== 1) return { ok: false, formMsg: 'Right amount. Write it as a fraction.' };
+    if (f === 'dec' && v.isFrac) return { ok: false, formMsg: 'Right amount. Write it as a decimal.' };
+    return { ok: true };
+  }
+  const h = (q.hints || []).find(([w]) => { const hv = parseNum(w); return hv && ratEq(hv, v); });
+  return { ok: false, hint: h ? h[1] : null };
+}
+
+/* ---------------- read aloud (optional, in Me) ---------------- */
+function speakable(el) {
+  const c = el.cloneNode(true);
+  c.querySelectorAll('svg, button, .say, .why, .miss, input, textarea').forEach((x) => x.remove());
+  return (c.textContent || '')
+    .replace(/(\d)\s?\/\s?(\d)/g, '$1 over $2')
+    .replace(/−/g, ' minus ').replace(/×/g, ' times ').replace(/÷/g, ' divided by ')
+    .replace(/²/g, ' squared ').replace(/³/g, ' cubed ').replace(/√/g, ' the square root of ')
+    .replace(/°C/g, ' degrees ').replace(/\s+/g, ' ').trim();
+}
+let speakingBtn = null;
+function speak(btn) {
+  if (!('speechSynthesis' in window)) return toast('This browser cannot read aloud.');
+  const was = speakingBtn === btn;
+  speechSynthesis.cancel();
+  if (speakingBtn) { speakingBtn.classList.remove('on'); speakingBtn.textContent = '🔊 Read to me'; speakingBtn = null; }
+  if (was) return;
+  const target = btn.closest('[data-say]') || btn.parentElement;
+  const u = new SpeechSynthesisUtterance(speakable(target));
+  const vs = speechSynthesis.getVoices();
+  u.voice = vs.find((v) => /en-NZ/i.test(v.lang)) || vs.find((v) => /en-AU/i.test(v.lang)) || vs.find((v) => /en-GB/i.test(v.lang)) || vs.find((v) => /^en/i.test(v.lang)) || null;
+  u.rate = 0.95;
+  u.onend = () => { if (speakingBtn === btn) { btn.classList.remove('on'); btn.textContent = '🔊 Read to me'; speakingBtn = null; } };
+  btn.classList.add('on'); btn.textContent = '■ Stop'; speakingBtn = btn;
+  speechSynthesis.speak(u);
+}
+const sayBtn = () => (S && S.profile.readAloud && 'speechSynthesis' in window ? '<button class="say" type="button" data-action="say">🔊 Read to me</button>' : '');
+function stopSpeaking() { if ('speechSynthesis' in window) speechSynthesis.cancel(); speakingBtn = null; }
+
+/* ---------------- one question on screen ----------------
+   item = { k: 'q', q, key, lesson, src, bank }. Its answer state lives in item.st, so a run saved half way and
+   opened again shows exactly what was on screen. mode: 'learn' (feedback and help after a miss), 'start' (the
+   starting point: no marking, just on to the next) or 'boss' (marking and the reasons, no extra help). */
+const KEYS = 'ABCD';
+function qState(item) {
+  if (!item.st) {
+    const q = item.q, st = { tries: 0 };
+    if (q.t === 'mcq') st.order = shuffle(q.o.map((_, i) => i));
+    if (q.t === 'sort') { st.pool = shuffle(q.items.map((_, i) => i)); st.placed = {}; }
+    if (q.t === 'order') { let a; do { a = shuffle(q.items.map((_, i) => i)); } while (a.every((v, i) => v === i) && a.length > 1); st.arr = a; }
+    item.st = st;
+  }
+  return item.st;
+}
+function qHTML(item, mode) {
+  const q = item.q, st = qState(item), done = st.done;
+  let body = '';
+  if (q.t === 'mcq') {
+    body = `<div class="opts${q.o.length === 4 && q.o.every((o) => plain(o).length < 40) ? ' two' : ''}">${st.order.map((k, pos) => {
+      let cls = '';
+      if (done && mode !== 'start') cls = k === q.a ? 'right' : k === st.picked ? 'wrong' : '';
+      else if (done && k === st.picked) cls = 'picked';
+      return `<button class="opt ${cls}" data-action="pick" data-k="${k}" ${done ? 'disabled' : ''}><span class="k">${KEYS[pos]}</span><span>${q.o[k]}</span></button>`;
+    }).join('')}</div>`;
+  } else if (q.t === 'num') {
+    const cls = done && mode !== 'start' ? (st.right ? 'right' : 'wrong') : '';
+    body = `<div class="ans-row"><input id="ans" class="${cls}" type="text" inputmode="text" autocomplete="off" spellcheck="false" aria-label="Your answer"
+        value="${esc(st.input || '')}" ${done ? 'disabled' : ''} placeholder="Type your answer">${q.unit ? `<span class="unit">${esc(q.unit)}</span>` : ''}
+        ${done ? '' : `<button class="btn" data-action="num-check">${mode === 'start' ? 'Next' : 'Check'}</button>`}</div>
+      ${!done && st.nudge ? `<div class="nudge">${st.nudge}</div>` : ''}
+      ${!done ? '<p class="hint-line">Negative numbers: type a minus sign, like −4 or -4. Fractions: 3/4. Mixed numbers: 1 1/2.</p>' : ''}`;
+  } else if (q.t === 'sort') {
+    const tok = (i) => {
+      const placed = st.placed[i];
+      let cls = st.sel === i ? ' sel' : '';
+      if (done && mode !== 'start') cls += placed === q.items[i][1] ? ' right' : ' wrong';
+      return `<span class="tok${cls}" draggable="${done ? 'false' : 'true'}" data-action="tok" data-i="${i}" tabindex="0">${q.items[i][0]}</span>`;
+    };
+    const inPool = st.pool.filter((i) => st.placed[i] === undefined);
+    body = `${done ? '' : `<p class="small muted" style="margin-bottom:8px">Drag each one into a group, or click it and then click the group.</p>
+        <div class="pool" data-drop="pool" data-action="grp" data-g="-1">${inPool.map(tok).join('') || '<span class="small muted">All sorted. Press Check.</span>'}</div>`}
+      <div class="groups">${q.g.map((g, gi) => `<div class="group" data-drop="${gi}" data-action="grp" data-g="${gi}"><h4>${g}</h4>
+        <div class="tok-list">${st.pool.filter((i) => st.placed[i] === gi).map(tok).join('')}</div></div>`).join('')}</div>
+      ${done ? '' : `<div class="step-nav"><button class="btn" data-action="sort-check" ${inPool.length ? 'disabled' : ''}>${mode === 'start' ? 'Next' : 'Check'}</button></div>`}
+      ${done && !st.right && mode !== 'start' ? `<div class="why"><b>Where they go:</b> ${q.g.map((g, gi) => `<br><b>${g}</b>: ${q.items.filter((it) => it[1] === gi).map((it) => it[0]).join(', ')}`).join('')}</div>` : ''}`;
+  } else if (q.t === 'order') {
+    body = `<ol class="order-list">${st.arr.map((k, pos) => {
+      const cls = done && mode !== 'start' ? (k === pos ? 'right' : 'wrong') : '';
+      return `<li class="${cls}"><span class="n">${pos + 1}</span><span class="grow">${q.items[k]}</span>
+        ${done ? '' : `<button type="button" data-action="ord" data-p="${pos}" data-d="-1" aria-label="Move up" ${pos === 0 ? 'disabled' : ''}>↑</button><button type="button" data-action="ord" data-p="${pos}" data-d="1" aria-label="Move down" ${pos === st.arr.length - 1 ? 'disabled' : ''}>↓</button>`}</li>`;
+    }).join('')}</ol>
+      ${done ? '' : `<div class="step-nav"><button class="btn" data-action="ord-check">${mode === 'start' ? 'Next' : 'Check'}</button></div>`}
+      ${done && !st.right && mode !== 'start' ? `<div class="why"><b>The right order:</b> ${q.items.join(', ')}</div>` : ''}`;
+  }
+  let after = '';
+  if (done && mode === 'learn') after = st.right && !st.guessed ? rightBlock(item) : missPanel(item);
+  if (done && mode === 'boss') after = verdict(item, true);
+  const skip = mode === 'start' && !done ? '<div class="step-nav"><button class="btn ghost full" data-action="not-learnt">I haven\'t learnt this yet</button></div>' : '';
+  return `<div class="card q-card" data-say>${sayBtn()}<div class="q-text">${q.q}</div>${body}${skip}${after}</div>`;
+}
+function verdict(item, withMore) {
+  const q = item.q, st = item.st;
+  const ans = q.t === 'num' ? `The answer is <b>${esc(q.a)}${q.unit ? ' ' + esc(q.unit) : ''}</b>. ` : '';
+  const head = st.right ? `<b class="ok">Right.</b>${st.tries > 1 ? ' Second go.' : ''}` : `<b class="bad">Not this time.</b>`;
+  return `<div class="why">${head} ${st.right ? '' : ans}${q.why || ''}${st.xpGot ? `<span class="xp-pop">+${st.xpGot} XP</span>` : ''}
+    ${withMore && !st.right && q.more ? `<details class="explain step"><summary>Step by step</summary><div class="prose">${dgFigure(q.dg)}${q.more}</div></details>` : ''}</div>`;
+}
+function rightBlock(item) {
+  return `${verdict(item)}${item.src === 'placement' ? '' : '<div class="guess-row"><button class="link dim small" data-action="guessed">Right, but I guessed</button></div>'}`;
+}
+
+/* ---------------- help after a miss ----------------
+   A wrong answer (or "Right, but I guessed") opens: the step by step, a question like it, and putting it in her
+   own words. Nothing moves on until she taps. Each miss is logged as it happens and updated as she uses the
+   panel; the next time that question comes up on a later day, a follow-up records whether it stuck. */
+const missRec = (id) => (S.misses || []).find((x) => x.id === id);
+function startMiss(item, guessed) {
+  const m = { id: uid(), t: Date.now(), date: today(), key: item.key, lesson: item.lesson, where: item.src, q: plain(item.q.q).slice(0, 160) };
+  if (guessed) m.guessed = true;
+  (S.misses = S.misses || []).push(m);
+  item.st.ui = { missId: m.id, t0: Date.now() };
+  save();
+}
+function updMiss(item, patch) {
+  const m = item.st.ui && missRec(item.st.ui.missId);
+  if (m) { Object.assign(m, patch); save(); }
+}
+function noteFollowup(item, right) {
+  const t = today(), linked = new Set((S.followups || []).map((f) => f.miss));
+  const m = (S.misses || []).filter((x) => x.key === item.key && x.date < t && !linked.has(x.id)).pop();
+  if (m) (S.followups = S.followups || []).push({ id: uid(), t: Date.now(), date: t, miss: m.id, key: item.key, right: !!right, where: item.src });
+}
+function makeTwin(item) {
+  // a question like it: the lesson's own, or another draw from the same generator
+  if (item.q.twin) return clone(item.q.twin);
+  if (item.bank && RUN && RUN.banks && RUN.banks[item.bank]) {
+    const pool = RUN.banks[item.bank].filter((x) => x.q !== item.q.q);
+    if (pool.length) return clone(pick(pool));
+  }
+  return null;
+}
+function missPanel(item) {
+  const st = item.st, ui = st.ui || {}, q = item.q;
+  let twin = '';
+  if (ui.twin) {
+    const tw = { k: 'q', q: ui.twin, st: ui.twinSt || (ui.twinSt = { tries: 0, order: ui.twin.t === 'mcq' ? shuffle(ui.twin.o.map((_, i) => i)) : undefined }) };
+    const ts = tw.st;
+    let tb = '';
+    if (ui.twin.t === 'mcq') {
+      tb = `<div class="opts">${ts.order.map((k, pos) => {
+        const cls = ts.done ? (k === ui.twin.a ? 'right' : k === ts.picked ? 'wrong' : '') : '';
+        return `<button class="opt ${cls}" data-action="twin-pick" data-k="${k}" ${ts.done ? 'disabled' : ''}><span class="k">${KEYS[pos]}</span><span>${ui.twin.o[k]}</span></button>`;
+      }).join('')}</div>`;
+    } else if (ui.twin.t === 'num') {
+      tb = `<div class="ans-row"><input id="twin-ans" class="${ts.done ? (ts.right ? 'right' : 'wrong') : ''}" type="text" autocomplete="off" spellcheck="false" aria-label="Your answer" value="${esc(ts.input || '')}" ${ts.done ? 'disabled' : ''}>
+        ${ui.twin.unit ? `<span class="unit">${esc(ui.twin.unit)}</span>` : ''}${ts.done ? '' : '<button class="btn" data-action="twin-check">Check</button>'}</div>
+        ${!ts.done && ts.nudge ? `<div class="nudge">${ts.nudge}</div>` : ''}`;
+    }
+    twin = `<div class="twin"><div class="q-count">One like it</div><div class="q-text">${ui.twin.q}</div>${tb}
+      ${ts.done ? `<div class="why"><b class="${ts.right ? 'ok' : 'bad'}">${ts.right ? 'Right. You have got it.' : 'Not quite.'}</b>
+        ${ui.twin.t === 'num' && !ts.right ? `The answer is <b>${esc(ui.twin.a)}</b>. ` : ''}${ui.twin.why || ''}${ts.right ? `<span class="xp-pop">+${XP.twin} XP</span>` : ''}
+        ${ts.right ? '' : '<p class="small" style="margin-top:6px">Read the step by step above once more, slowly. It comes back in a later review.</p>'}</div>` : ''}</div>`;
+  }
+  let own = '';
+  if (ui.ownOpen) {
+    const answerText = q.t === 'mcq' ? `“${plain(q.o[q.a])}”` : q.t === 'num' ? esc(q.a) : 'right';
+    own = ui.ownText === undefined
+      ? `<div class="own"><label class="lab small" for="own-text">In your own words: why is the answer ${answerText}?</label>
+        <textarea id="own-text" class="box" rows="3" placeholder="One or two sentences, as if you were explaining it to a friend.">${esc(ui.ownDraft || '')}</textarea>
+        <button class="btn small soft" style="margin-top:8px" data-action="own-check">Compare with the explanation</button></div>`
+      : `<div class="own"><p class="small"><b>You wrote:</b> ${esc(ui.ownText)}</p><p class="small" style="margin-top:6px"><b>The explanation:</b> ${q.why}</p>
+        ${ui.ownRate === undefined ? `<p class="small muted" style="margin-top:10px">How close was yours?</p>
+          <div class="rate">${[[2, 'Spot on'], [1, 'Partly'], [0, 'Not really']].map(([r, l]) => `<button class="btn small ghost" data-action="own-rate" data-r="${r}">${l}</button>`).join('')}</div>`
+        : `<p class="tiny muted" style="margin-top:8px">You said ${['not really', 'partly', 'spot on'][ui.ownRate]}. Saved.</p>`}</div>`;
+  }
+  const canTwin = !!(item.q.twin || (item.bank && RUN && RUN.banks && RUN.banks[item.bank]));
+  const waiting = ui.twin && !(ui.twinSt && ui.twinSt.done);
+  const btns = [];
+  if (canTwin && !ui.twin) btns.push('<button class="btn" data-action="twin">Try one like it</button>');
+  else if (!waiting) btns.push('<button class="btn" data-action="next">Next →</button>');
+  if (!ui.ownOpen && (q.t === 'mcq' || q.t === 'num')) btns.push('<button class="btn soft" data-action="own">Put it in my own words</button>');
+  if (waiting || (canTwin && !ui.twin)) btns.push('<button class="btn ghost" data-action="next">Move on</button>');
+  const more = q.more || q.dg ? `<details class="explain step" data-track="more" ${ui.moreOpen ? 'open' : ''}><summary>Step by step</summary><div class="prose">${dgFigure(q.dg)}${q.more || ''}</div></details>` : '';
+  return `${verdict(item)}<div class="miss"><p class="miss-lead small">${st.guessed ? 'Good call to say so. It comes back tomorrow, and here is the reasoning.' : 'Take your time with this one. Nothing moves on until you choose.'}</p>
+    ${more}${twin}${own}<div class="step-nav col">${btns.join('')}</div></div>`;
+}
+
+/* ---------------- what is helping ---------------- */
+const PATHS = [['twin', 'Tried one like it'], ['more', 'Read the step by step'], ['own', 'Put it in own words'], ['none', 'Moved straight on']];
+function missPaths(m) {
+  const p = [];
+  if (typeof m.twin === 'boolean') p.push('twin');
+  if (m.more) p.push('more');
+  if (m.own) p.push('own');
+  return p.length ? p : ['none'];
+}
+function helpStats(st) {
+  const fu = new Map();
+  (st.followups || []).forEach((f) => { if (!fu.has(f.miss)) fu.set(f.miss, f); });
+  const rows = PATHS.map(([k, label]) => ({ k, label, n: 0, f: 0, r: 0 })), by = {};
+  rows.forEach((r) => { by[r.k] = r; });
+  const ms = st.misses || [];
+  for (const m of ms) {
+    const f = fu.get(m.id);
+    for (const k of missPaths(m)) { const r = by[k]; r.n++; if (f) { r.f++; if (f.right) r.r++; } }
+  }
+  const tw = ms.filter((m) => typeof m.twin === 'boolean');
+  return { rows, total: ms.length, twinOf: tw.length, twinRight: tw.filter((m) => m.twin).length,
+    guessed: ms.filter((m) => m.guessed).length, own: ms.filter((m) => m.own).slice(-5).reverse() };
+}
+const nextTimeTxt = (r) => (r.f ? `${r.r} of ${r.f}${r.f >= 5 ? ` (${pct(r.r, r.f)}%)` : ''}` : 'not asked again yet');
+function helpCard(st, parent) {
+  const h = helpStats(st);
+  if (!h.total) return '';
+  const name = parent ? esc(st.profile.name || 'Briar') : 'you';
+  return `<div class="card"><h2>What's helping</h2>
+    <p class="small muted">After a wrong answer or a guess: what ${name} did, and how it went the next time that question came up on a later day.</p>
+    <div class="tbl"><table><thead><tr><th>After a miss</th><th>Times</th><th>Right next time</th></tr></thead><tbody>
+    ${h.rows.filter((r) => r.n).map((r) => `<tr><td>${r.label}</td><td>${r.n}</td><td>${nextTimeTxt(r)}</td></tr>`).join('')}</tbody></table></div>
+    ${h.twinOf ? `<p class="small">Questions like it, right first go: <b>${h.twinRight} of ${h.twinOf}</b>.</p>` : ''}
+    ${h.guessed ? `<p class="small">Right but guessed: <b>${h.guessed}</b>. Those come back the next day.</p>` : ''}
+    ${h.own.length ? `<h3>In ${parent ? `${name}'s` : 'your'} own words</h3><ul class="result-list">${h.own.map((m) => `<li><div class="tiny muted">${fmt(m.date)} · ${esc((lessonMeta(m.lesson) || {}).title || m.lesson || '')}${m.rate !== undefined ? ` · rated it ${['not really', 'partly', 'spot on'][m.rate]}` : ''}</div>
+      ${m.q ? `<div class="small" style="margin-top:2px"><b>${esc(m.q)}</b></div>` : ''}<div class="small" style="margin-top:2px">${esc(m.own)}</div></li>`).join('')}</ul>` : ''}
+    <p class="tiny muted" style="margin-top:10px">Early days: a row needs about 10 next times before its number means much.</p></div>`;
+}
+
+/* ---------------- what today's session is ---------------- */
+function lastLessonSubject(st = S) {
+  const x = (st.log || []).filter((r) => r.kind === 'lesson' && r.done).slice(-1)[0];
+  return x ? x.subject : null;
+}
+function todayPlan(st = S) {
+  const t = today(), di = dayInfo(t), info = streakInfo(st);
+  const base = { di, done: info.today };
+  for (const s of ['maths', 'science']) if (parts(s).length && !partDone(s, 0, st)) return Object.assign(base, { kind: 'start', subject: s, part: 0 });
+  let subj = di.subject || (lastLessonSubject(st) ? other(lastLessonSubject(st)) : 'maths');
+  if (st.profile.swap === t) subj = other(subj);
+  const p = placementDue(subj, st);
+  if (p !== null) return Object.assign(base, { kind: 'start', subject: subj, part: p });
+  let next = nextLesson(subj, st);
+  if (!(next && next.ready)) {
+    const s2 = other(subj), alt = nextLesson(s2, st), p2 = placementDue(s2, st);
+    if (p2 !== null) return Object.assign(base, { kind: 'start', subject: s2, part: p2 });
+    if (alt && alt.ready) { subj = s2; next = alt; }
+  }
+  if (di.kind === 'holiday' || !(next && next.ready)) return Object.assign(base, { kind: 'practice', subject: subj, next, light: di.kind === 'holiday' });
+  return Object.assign(base, { kind: 'lesson', subject: subj, lesson: next.id });
+}
+function bossReady(st = S) {
+  const learnt = COURSE.lessons.filter((l) => l.ready && isLearnt(l.id, st)).length;
+  if (learnt < 3) return false;
+  const lastBoss = (st.log || []).filter((x) => x.kind === 'boss' && x.done).slice(-1)[0];
+  const since = (st.log || []).filter((x) => x.kind === 'lesson' && x.done && (!lastBoss || x.t > lastBoss.t)).length;
+  return since >= BOSS_EVERY;
+}
+const pendingLabs = (st = S) => Object.entries(st.labs || {}).filter(([id, l]) => l.pending && !l.done && META[id]).map(([id]) => id);
+
+/* ---------------- building a run ---------------- */
+async function reviewItem(lessonId, src = 'review') {
+  const L = await getLesson(lessonId);
+  const keys = (L.review || []).length ? L.review : Object.keys(L.qs);
+  const k = pick(keys);
+  if (L.banks[k]) {
+    const bank = `${lessonId}:${k}`;
+    RUN.banks[bank] = L.banks[k];
+    return { k: 'q', q: clone(pick(L.banks[k])), key: bank, lesson: lessonId, src, bank };
+  }
+  return { k: 'q', q: clone(L.qs[k]), key: k, lesson: lessonId, src };
+}
+function lessonItems(L) {
+  const items = [{ k: 'intro', lesson: L.id }];
+  for (const f of L.flow) {
+    if (f.k === 'q') items.push({ k: 'q', q: clone(L.qs[f.id]), key: f.id, lesson: L.id, src: 'check' });
+    else if (f.k === 'lab') items.push({ k: 'lab', lesson: L.id });
+    else items.push(Object.assign({ lesson: L.id }, clone(f)));
+  }
+  const prac = [];
+  for (const p of L.practice) {
+    if (p.bank) {
+      const bank = `${L.id}:${p.bank}`;
+      RUN.banks[bank] = L.banks[p.bank];
+      shuffle(L.banks[p.bank]).slice(0, p.n).forEach((q) => prac.push({ k: 'q', q: clone(q), key: bank, lesson: L.id, src: 'practice', bank }));
+    } else prac.push({ k: 'q', q: clone(L.qs[p.id]), key: p.id, lesson: L.id, src: 'practice' });
+  }
+  if (prac.length) items.push({ k: 'section', title: 'Practice', html: `<p>${plural(prac.length, 'question')} to finish the lesson. Take your time: there is no clock.</p>` }, ...prac);
+  return items;
+}
+function newRun(kind, extra) {
+  stopSpeaking();
+  RUN = Object.assign({ id: uid(), kind, date: today(), t0: Date.now(), items: [], i: 0, xp: 0, parts: {}, right: 0, total: 0, banks: {} }, extra);
+  return RUN;
+}
+async function startToday() {
+  const p = todayPlan();
+  if (p.kind === 'start') return startPlacement(p.subject, p.part);
+  if (p.kind === 'lesson') return startLesson(p.lesson, true);
+  return startPractice(p.light);
+}
+async function startLesson(id, withWarmup) {
+  const L = await getLesson(id);
+  newRun('lesson', { lesson: id, subject: L.subject, title: L.title });
+  const warm = withWarmup ? dueReviews(WARMUP, S, id) : [];
+  const wItems = [];
+  for (const lid of warm) wItems.push(await reviewItem(lid));
+  RUN.items = lessonItems(L);
+  if (wItems.length) RUN.items.splice(1, 0, { k: 'section', title: 'Warm-up', html: `<p>${wItems.length === 1 ? 'One quick question' : `${wItems.length} quick questions`} from earlier lessons, then today's lesson.</p>`, warm: true }, ...wItems,
+    { k: 'section', title: L.title, html: `<p>Now for today's lesson.</p>${L.intro ? `<p class="muted">${L.intro}</p>` : ''}` });
+  openRun();
+}
+async function startPractice(light) {
+  newRun('practice', { title: light ? 'Holiday practice' : 'Practice session' });
+  let ids = dueReviews(PRACTICE_N);
+  if (ids.length < 4) {
+    const extra = shuffle(COURSE.lessons.filter((l) => l.ready && isLearnt(l.id) && !ids.includes(l.id)).map((l) => l.id));
+    ids = ids.concat(extra.slice(0, Math.max(0, 5 - ids.length)));
+  }
+  if (!ids.length) { RUN = null; toast('Nothing to practise yet. Try the fact game.'); location.hash = '#/games'; return; }
+  const items = [{ k: 'section', title: RUN.title, html: `<p>${plural(ids.length, 'question')} from your lessons${light ? ': a light day for the holidays' : ''}. Then a fact game if you feel like it.</p>` }];
+  for (const lid of ids) items.push(await reviewItem(lid));
+  RUN.items = items;
+  openRun();
+}
+async function startPolish(id) {
+  newRun('polish', { lesson: id, subject: META[id].subject, title: `Practise: ${META[id].title}` });
+  const items = [{ k: 'section', title: META[id].title, html: '<p>Three questions to keep this one fresh.</p>' }];
+  for (let i = 0; i < 3; i++) items.push(await reviewItem(id));
+  RUN.items = items;
+  openRun();
+}
+async function startBoss() {
+  const th = theme();
+  newRun('boss', { title: th.boss });
+  const pool = COURSE.lessons.filter((l) => l.ready && isLearnt(l.id));
+  // weaker and more recent skills more often
+  const weight = (l) => { const r = S.review[l.id] || {}; return 1 + (r.box ? 6 - r.box : 3) + (S.lessons[l.id] && S.lessons[l.id].t > Date.now() - 14 * 86400000 ? 2 : 0); };
+  const ids = [];
+  for (let g = 0; ids.length < BOSS_N && g < 500; g++) {
+    const total = pool.reduce((a, l) => a + weight(l), 0);
+    let x = Math.random() * total, chosen = pool[0];
+    for (const l of pool) { x -= weight(l); if (x <= 0) { chosen = l; break; } }
+    if (ids.filter((i) => i === chosen.id).length < (pool.length >= 5 ? 1 : 3)) ids.push(chosen.id);
+  }
+  const items = [{ k: 'section', title: `${th.bossIcon} ${th.boss}`, html: `<p>${plural(ids.length, 'mixed question')} from your lessons, maths and science together. No clock, and no help until the end of each one: show what you know.</p>` }];
+  for (const lid of shuffle(ids)) items.push(await reviewItem(lid, 'boss'));
+  RUN.items = items;
+  openRun();
+}
+function startPlacement(subject, part) {
+  const pt = parts(subject)[part];
+  newRun('start', { subject, part, title: `${SUBJ[subject]} starting point${parts(subject).length > 1 ? `, part ${part + 1}` : ''}` });
+  const n = pt.probes.length;
+  RUN.items = [{ k: 'section', title: RUN.title, start: true, html: `<p>This is <b>not a test</b>. It finds what you already know, so the year skips those bits and you never sit through a lesson you don't need.</p>
+      <ul><li>${plural(n, 'question')} on ${pt.title.toLowerCase()}, about ${Math.max(5, Math.round(n * 0.6))} minutes.</li>
+      <li>If you haven't learnt something yet, tap <b>I haven't learnt this yet</b>. That is a useful answer too.</li>
+      <li>No marks as you go. You see what it found at the end.</li></ul>` }]
+    .concat(pt.probes.map((pr) => ({ k: 'q', q: clone(pr.q), key: `${subject}:${pr.id}`, pid: pr.id, needs: pr.needs, lesson: pr.lessons[0], src: 'placement' })));
+  S.place[subject] = S.place[subject] || {};
+  if (!S.place[subject][part]) S.place[subject][part] = { ans: {}, t: Date.now() };
+  openRun();
+}
+async function startLabOnly(id) {
+  const L = await getLesson(id);
+  newRun('lab', { lesson: id, subject: L.subject, title: L.title });
+  RUN.items = [{ k: 'lab', lesson: id }];
+  openRun();
+}
+
+/* ---------------- keeping a run safe ---------------- */
+function saveRun() {
+  if (!RUN || RUN.finished) return;
+  const copy = Object.assign({}, RUN, { banks: undefined });
+  try { localStorage.setItem(LS.run, JSON.stringify(copy)); } catch (e) { /* full storage: the run still works */ }
+}
+function clearRun() { localStorage.removeItem(LS.run); }
+function savedRun() {
+  try {
+    const r = JSON.parse(localStorage.getItem(LS.run));
+    if (r && r.items && r.date && daysBetween(r.date, today()) <= 2) return r;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+async function resumeRun() {
+  const r = savedRun();
+  if (!r) return;
+  RUN = Object.assign(r, { banks: {} });
+  for (const it of RUN.items) {
+    if (it.bank) {
+      const [lid, k] = it.bank.split(':');
+      const L = await getLesson(lid);
+      RUN.banks[it.bank] = L.banks[k];
+    }
+  }
+  if (RUN.lesson) await getLesson(RUN.lesson);
+  openRun();
+}
+function openRun() { saveRun(); location.hash = '#/run'; renderRun(); }
+function runLog() {
+  let rec = logRec(RUN.id);
+  if (!rec) {
+    rec = { id: RUN.id, t: RUN.t0, date: RUN.date, kind: RUN.kind, xp: 0 };
+    if (RUN.lesson) rec.lesson = RUN.lesson;
+    if (RUN.subject) rec.subject = RUN.subject;
+    if (RUN.kind === 'start') rec.part = RUN.part;
+    S.log.push(rec);
+  }
+  return rec;
+}
+function addXP(n, why) {
+  if (!RUN || !n) return;
+  RUN.xp += n;
+  RUN.parts[why] = (RUN.parts[why] || 0) + n;
+  const rec = runLog();
+  rec.xp = RUN.xp;
+  save();
+}
+const XP_WORDS = { right: 'Right answers', second: 'Right on the second go', twin: 'Questions like it', own: 'In your own words', probe: 'Starting point answers',
+  finish: 'Finishing', lab: 'Kitchen lab', boss: 'Boss round answers' };
+
+/* ---------------- the run on screen ---------------- */
+const cur = () => RUN && RUN.items[RUN.i];
+const runMode = (item) => (item.src === 'placement' ? 'start' : item.src === 'boss' ? 'boss' : 'learn');
+function renderRun() {
+  if (!RUN) { location.hash = '#/today'; return; }
+  document.body.classList.add('in-run');
+  if (RUN.finished) return renderDone();
+  const item = cur();
+  const L = RUN.lesson ? LESSONS[RUN.lesson] : null;
+  const sub = RUN.kind === 'lesson' || RUN.kind === 'lab' ? `${SUBJ[RUN.subject]} · ${esc(plain(unitOf(RUN.lesson).title))}` : RUN.kind === 'start' ? 'Starting point' : RUN.kind === 'boss' ? 'Boss round' : 'Practice';
+  const head = `<div class="run-head"><div class="row between"><button class="back" data-action="leave">✕ Leave</button>
+      <span class="small muted">${RUN.xp ? `<b style="color:var(--gold)">+${RUN.xp} XP</b>` : ''}</span></div>
+    <div class="row" style="margin-top:4px">${RUN.subject ? `<span class="subj ${RUN.subject}"></span>` : ''}<span class="small muted">${sub}</span></div>
+    <h1 style="font-size:1.35rem;margin-top:2px">${esc(RUN.title)}</h1>
+    <div class="dots">${RUN.items.map((_, k) => `<i class="${k < RUN.i ? 'done' : k === RUN.i ? 'on' : ''}"></i>`).join('')}</div></div>`;
+  let body = '';
+  const canBack = RUN.i > 0 && RUN.items[RUN.i - 1].k !== 'q' && item.k !== 'q';
+  const nav = (label = 'Next →', extra = '') => `<div class="step-nav">${canBack ? '<button class="btn ghost" data-action="back">←</button>' : ''}<button class="btn" data-action="next">${label}</button>${extra}</div>`;
+  if (item.k === 'intro') {
+    const warm = RUN.items.filter((x) => x.src === 'review').length;
+    body = `<div class="card feature" data-say>${sayBtn()}<div class="step-label">${SUBJ[RUN.subject]} · lesson ${lessonNo(RUN.lesson)}</div><h2>${esc(L.title)}</h2>
+        ${L.intro ? `<p style="margin-top:6px">${L.intro}</p>` : ''}
+        <p class="small muted" style="margin-top:10px">About ${L.minutes} minutes${warm ? `, after a ${plural(warm, 'question')} warm-up` : ''}. ${L.flow.filter((f) => f.k === 'learn').length} short cards, a few quick checks, then practice.</p></div>
+      <div class="step-nav"><button class="btn full" data-action="next">${warm ? 'Start the warm-up' : 'Start'}</button></div>`;
+  } else if (item.k === 'section') {
+    body = `<div class="card${item.start ? ' feature' : ''}" data-say>${sayBtn()}<h2>${esc(item.title)}</h2><div class="prose" style="margin-top:6px">${item.html}</div></div>${nav(item.start ? 'Start' : 'Next →')}`;
+  } else if (item.k === 'learn') {
+    const n = RUN.items.filter((x) => x.k === 'learn'), k = n.indexOf(item) + 1;
+    body = `<div class="card" data-say>${sayBtn()}<div class="step-label">Card ${k} of ${n.length}</div><h2>${item.title}</h2><div class="prose" style="margin-top:8px">${item.html}</div></div>${nav()}${flagBox()}`;
+  } else if (item.k === 'example') {
+    const shown = item.shown || 0, all = shown >= item.steps.length;
+    body = `<div class="card worked" data-say>${sayBtn()}<div class="step-label">Worked example</div><h2>${item.title}</h2><div class="prose" style="margin-top:8px">${item.html}
+        <ol>${item.steps.map((s, k) => `<li class="${k < shown ? '' : 'hide'}">${s}</li>`).join('')}</ol>
+        ${all && item.answer ? `<div class="callout remember"><b>Answer:</b> ${item.answer}</div>` : ''}</div></div>
+      ${all ? nav() : `<div class="step-nav">${canBack ? '<button class="btn ghost" data-action="back">←</button>' : ''}<button class="btn" data-action="reveal">${shown ? 'Show the next step' : 'Show the first step'}</button></div>`}${flagBox()}`;
+  } else if (item.k === 'try') {
+    body = `<div class="card try"><div class="row"><span class="chip acc">Try it</span><b>${esc(item.title)}</b></div>
+      <ol class="small" style="margin-top:10px">${item.steps.map((s) => `<li>${s}</li>`).join('')}</ol>
+      <a class="btn soft full" style="margin-top:12px" href="${esc(item.url)}" target="_blank" rel="noopener">Open the simulation ↗</a>
+      <p class="small" style="margin-top:12px"><b>Then:</b> ${item.q}</p>
+      <details class="how"><summary class="link small">Show the answer</summary><p class="small">${item.a}</p></details>
+      <p class="tiny muted" style="margin-top:8px">A free simulation from PhET, University of Colorado Boulder. It opens in a new tab, so come back here when you are done.</p></div>${nav()}`;
+  } else if (item.k === 'lab') {
+    body = labHTML(item);
+  } else if (item.k === 'q') {
+    const mode = runMode(item), st = qState(item);
+    const qs = RUN.items.filter((x) => x.k === 'q'), k = qs.indexOf(item) + 1;
+    const label = item.src === 'review' ? 'From an earlier lesson' : item.src === 'check' ? 'Quick check' : item.src === 'practice' ? 'Practice' : item.src === 'boss' ? `${theme().boss}` : 'Starting point';
+    const from = (item.src === 'review' || item.src === 'boss') && META[item.lesson] ? ` · ${esc(META[item.lesson].title)}` : '';
+    let foot = '';
+    if (st.done && (mode !== 'learn' || (st.right && !st.guessed))) foot = `<div class="step-nav"><button class="btn" data-action="next">Next →</button></div>`;
+    body = `<div class="q-count">${label} · ${k} of ${qs.length}${from}</div>${qHTML(item, mode)}${foot}${mode === 'learn' ? flagBox() : ''}`;
+  }
+  app().innerHTML = head + body;
+  drawDiagrams(app());
+  lastRender = Date.now();
+  const inp = document.getElementById('ans');
+  if (inp && !inp.disabled) inp.focus({ preventScroll: true });
+  // a new step starts at the top; redrawing the same step (a sorting click, the help after a miss) keeps her place
+  const pos = `${RUN.id}:${RUN.i}`;
+  if (pos !== lastRunPos) { window.scrollTo({ top: 0 }); lastRunPos = pos; }
+}
+let lastRunPos = '';
+function flagBox() {
+  return `<details class="flag-box"><summary class="link dim small">Something here doesn't make sense</summary>
+    <textarea id="flag-note" class="box" rows="3" placeholder="What is confusing? Even 'all of it' is useful."></textarea>
+    <button class="btn small soft" style="margin-top:8px" data-action="flag">Send to Dad</button></details>`;
+}
+
+/* ---------------- moving through a run ---------------- */
+function placementSkips() {
+  // skip a starting point question whose earlier questions were not right: it would only be a guess
+  while (RUN.i < RUN.items.length) {
+    const it = cur();
+    if (it.k !== 'q' || it.src !== 'placement' || !(it.needs || []).length) return;
+    const ans = S.place[RUN.subject][RUN.part].ans;
+    if (it.needs.every((n) => ans[n] === 'right')) return;
+    ans[it.pid] = 'auto';
+    qState(it).done = true; it.st.auto = true;
+    RUN.i++;
+  }
+}
+function advance() {
+  const it = cur();
+  if (it && it.k === 'q' && !(it.st && it.st.done)) return;
+  stopSpeaking();
+  RUN.i++;
+  if (RUN.kind === 'start') placementSkips();
+  if (RUN.i >= RUN.items.length) return finishRun();
+  saveRun(); renderRun();
+}
+function back() { if (RUN.i > 0) { RUN.i--; saveRun(); renderRun(); } }
+function onAnswered(item) {
+  const st = item.st, mode = runMode(item);
+  if ((item.src === 'review' || item.src === 'boss') && st.prev === undefined) st.prev = S.review[item.lesson] ? clone(S.review[item.lesson]) : null;
+  if (mode === 'start') {
+    const ans = S.place[RUN.subject][RUN.part].ans;
+    ans[item.pid] = st.skip ? 'skip' : st.right ? 'right' : 'wrong';
+    S.place[RUN.subject][RUN.part].t = Date.now();
+    addXP(XP.probe, 'probe');
+    save();
+    return advance();
+  }
+  RUN.total++;
+  if (st.right) RUN.right++;
+  const xp = st.right ? (st.tries > 1 ? XP.second : XP.right) : 0;
+  st.xpGot = xp;
+  if (xp) addXP(xp, mode === 'boss' ? 'boss' : st.tries > 1 ? 'second' : 'right');
+  const firstGo = st.right && st.tries <= 1;
+  if (item.src === 'review') {
+    if (firstGo) scheduleReview(item.lesson, true);
+    else if (st.right) { const r = S.review[item.lesson]; if (r) { r.due = addDays(today(), 1); r.t = Date.now(); } }
+    else scheduleReview(item.lesson, false);
+  } else if (item.src === 'boss') {
+    const r = S.review[item.lesson];
+    if (!st.right) scheduleReview(item.lesson, false);
+    else if (firstGo && r && r.due <= today()) scheduleReview(item.lesson, true);
+  }
+  noteFollowup(item, firstGo);
+  if (!st.right) startMiss(item);
+  save(); saveRun(); renderRun();
+}
+function finishRun() {
+  const r = RUN, t = today();
+  const before = { level: levelOf(xpTotal() - r.xp).level, streak: streakInfo() };
+  r.finished = { before };
+  if (r.kind === 'lesson') {
+    const rec = S.lessons[r.lesson] || {};
+    S.lessons[r.lesson] = Object.assign(rec, { done: true, known: false, t: Date.now(), date: t, right: r.right, total: r.total });
+    const rv = S.review[r.lesson];
+    S.review[r.lesson] = { box: 1, best: Math.max(1, rv ? rv.best || 1 : 1), due: addDays(t, 1), n: rv ? rv.n || 0 : 0, miss: rv ? rv.miss || 0 : 0, t: Date.now() };
+    addXP(XP.lesson, 'finish');
+  } else if (r.kind === 'start') {
+    const p = S.place[r.subject][r.part];
+    p.done = true; p.t = Date.now(); p.date = t;
+    r.finished.known = applyPlacement(r.subject);
+    addXP(XP.start, 'finish');
+  } else if (r.kind === 'practice') addXP(XP.practice, 'finish');
+  else if (r.kind === 'boss') addXP(XP.boss, 'finish');
+  const rec = runLog();
+  Object.assign(rec, { done: true, right: r.right, total: r.total, mins: Math.max(1, Math.round((Date.now() - r.t0) / 60000)) });
+  if (['lesson', 'start', 'practice', 'boss', 'lab'].includes(r.kind)) rec.counts = true;
+  if (xpOn(t) >= GOAL && !logRec('goal-' + t)) { S.log.push({ id: 'goal-' + t, t: Date.now(), date: t, kind: 'goal', xp: XP.goal }); r.finished.goal = true; }
+  save(); clearRun();
+  renderDone();
+  syncNow();
+}
+
+/* ---------------- the Done screen ---------------- */
+function confetti() {
+  const box = document.createElement('div'); box.className = 'confetti';
+  const cols = ['#f0642a', '#e8a417', '#4f56d8', '#17935b', '#1f78d1', '#c2255c'];
+  for (let i = 0; i < 60; i++) {
+    const p = document.createElement('i');
+    p.style.left = Math.random() * 100 + 'vw'; p.style.background = pick(cols);
+    p.style.animationDelay = Math.random() * 0.6 + 's'; p.style.transform = `rotate(${Math.random() * 180}deg)`;
+    box.appendChild(p);
+  }
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), 2600);
+}
+function goalRing(xp) {
+  const r = 26, c = 2 * Math.PI * r, f = Math.min(1, xp / GOAL);
+  return `<svg class="ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="bgc" cx="32" cy="32" r="${r}"/><circle class="fg" cx="32" cy="32" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - f)}" transform="rotate(-90 32 32)"/><text x="32" y="33">${Math.min(xp, 999)}</text></svg>`;
+}
+function renderDone() {
+  const r = RUN, f = r.finished, th = theme();
+  const lv = levelOf(xpTotal()), up = lv.level > f.before.level;
+  const unlocks = up ? UNLOCKS.filter((u) => u.level > f.before.level && u.level <= lv.level) : [];
+  const info = streakInfo(), newDay = info.today && !f.before.streak.today;
+  let title = 'Done', lead = '';
+  if (r.kind === 'lesson') { title = 'Lesson done'; lead = esc(r.title); }
+  else if (r.kind === 'start') { title = 'Starting point done'; lead = `${SUBJ[r.subject]}: now the year knows where you are.`; }
+  else if (r.kind === 'practice') { title = 'Practice done'; lead = `${r.right} of ${r.total} right.`; }
+  else if (r.kind === 'polish') { title = 'Polished'; lead = esc(r.title); }
+  else if (r.kind === 'boss') { title = r.right >= Math.ceil(r.total * 0.7) ? `${th.boss}: beaten` : `${th.boss}: done`; lead = `${r.right} of ${r.total} right.`; }
+  else if (r.kind === 'lab') { title = 'Kitchen lab done'; lead = esc(r.title); }
+  const xpList = Object.entries(r.parts).filter(([, n]) => n).map(([k, n]) => `<li><span class="grow">${XP_WORDS[k] || k}</span><b>+${n}</b></li>`).join('');
+  let extra = '';
+  if (r.kind === 'start') {
+    const known = f.known || [];
+    const ans = S.place[r.subject][r.part].ans, vals = Object.values(ans);
+    const nx = nextLesson(r.subject);
+    extra = `<div class="card"><h2>What it found</h2>
+      <p class="small">${vals.filter((v) => v === 'right').length} right, ${vals.filter((v) => v === 'skip' || v === 'auto').length} not learnt yet${vals.filter((v) => v === 'wrong').length ? `, ${vals.filter((v) => v === 'wrong').length} to work on` : ''}.</p>
+      ${known.length ? `<p style="margin-top:8px">You already know ${plural(known.length, 'lesson')}, so they get a star on your map straight away:</p>
+        <ul class="small">${known.map((id) => `<li>${esc(META[id].title)}</li>`).join('')}</ul>
+        <p class="small muted">Each comes back once in a review in a few days, just to check.</p>`
+      : '<p style="margin-top:8px">Everything here is new or worth a proper look, so the plan starts at the beginning. That is exactly what this was for.</p>'}
+      ${nx ? `<p style="margin-top:10px"><b>Next up in ${SUBJ[r.subject].toLowerCase()}:</b> ${esc(nx.title)}${nx.ready ? '' : ' (being written now)'}.</p>` : ''}</div>`;
+  }
+  if (r.kind === 'lesson') {
+    const L = LESSONS[r.lesson];
+    extra += `<div class="card" style="text-align:center"><div>${starsHTML(stars(r.lesson))}</div><p class="small muted" style="margin-top:4px">One star for learning it. The next stars come when you remember it in later reviews.</p></div>`;
+    if (L && L.lab && !(S.labs[r.lesson] && S.labs[r.lesson].done)) extra += `<div class="card quiet"><p class="small"><b>Kitchen lab still to do.</b> It waits on your Today page until you have time.</p></div>`;
+    if (L && L.teach) extra += teachCard(r);
+  }
+  if (r.kind === 'boss') extra += dadCard(r);
+  const nextUp = todayPlan();
+  app().innerHTML = `<div class="card reward feature">
+      <div class="step-label">${title}</div><p>${lead}</p>
+      <div class="xp" style="margin-top:6px">+${r.xp + (f.goal ? XP.goal : 0)} XP</div>
+      <ul class="list small" style="max-width:320px;margin:8px auto 0;text-align:left">${xpList}${f.goal ? `<li><span class="grow">Daily goal reached</span><b>+${XP.goal}</b></li>` : ''}</ul></div>
+    ${up ? `<div class="card" style="text-align:center"><div class="step-label">Level up</div><div class="level-num">Level ${lv.level}</div>
+      ${unlocks.length ? `<div class="unlock">Unlocked: ${unlocks.map((u) => (u.kind === 'avatar' ? `<span class="emo">${u.id}</span> ${esc(u.name)}` : esc(u.name))).join(', ')}. Find ${unlocks.length === 1 ? 'it' : 'them'} in Me.</div>` : ''}</div>` : ''}
+    ${newDay ? `<div class="card"><div class="streak-num">${flame(info.now)}<b>${info.now}</b><span>day streak${info.now > 1 && info.now === info.best ? ' · your best yet' : ''}</span></div>
+      ${STREAK_MILESTONES[info.now] ? `<p class="small" style="margin-top:6px">${STREAK_MILESTONES[info.now]}</p>` : ''}</div>` : ''}
+    <div class="card"><div class="goal">${goalRing(xpOn(today()))}<div><b>Today: ${xpOn(today())} of ${GOAL} XP</b><p class="small muted">${xpOn(today()) >= GOAL ? 'Daily goal reached.' : `${GOAL - xpOn(today())} more for the daily goal.`}</p></div></div></div>
+    ${extra}
+    <div class="step-nav col"><a class="btn" href="#/today" data-action="home">Back to Today</a>
+      ${r.kind !== 'boss' && bossReady() ? `<button class="btn soft" data-action="boss">${th.bossIcon} ${th.boss} is ready</button>` : ''}
+      ${nextUp.kind === 'start' ? `<button class="btn soft" data-action="start-today">Next: ${SUBJ[nextUp.subject]} starting point</button>`
+        : nextUp.kind === 'lesson' && info.today ? `<button class="btn soft" data-action="start-lesson" data-id="${nextUp.lesson}">Keep going: ${esc(META[nextUp.lesson].title)}</button>` : ''}
+      <a class="btn ghost" href="#/games">Play a fact game</a></div>`;
+  if (up || f.goal || (r.kind === 'boss' && r.right >= Math.ceil(r.total * 0.7))) confetti();
+}
+
+/* ---------------- Teach it back and Challenge Dad ---------------- */
+function teachCard(r) {
+  const L = LESSONS[r.lesson], tb = r.teach || {};
+  if (tb.done) return `<div class="card quiet"><p class="small"><b>Taught.</b> ${['We got stuck', 'Some of it', 'They got it'][tb.how]}. +${XP.teach} XP</p></div>`;
+  return `<div class="card"><div class="row"><span class="chip acc">Teach it back</span><b>+${XP.teach} XP</b></div>
+    <div class="prose small" style="margin-top:8px">${L.teach}</div>
+    ${tb.open ? `<p class="small" style="margin-top:10px"><b>How did it go?</b></p>
+      <div class="rate">${[[2, 'They got it'], [1, 'Some of it'], [0, 'We got stuck']].map(([v, l]) => `<button class="btn small ghost" data-action="teach-how" data-v="${v}">${l}</button>`).join('')}</div>
+      <textarea id="teach-note" class="box" rows="2" placeholder="Anything they asked that you could not answer? (optional)"></textarea>`
+    : '<div class="step-nav"><button class="btn soft" data-action="teach-open">I taught it</button></div>'}</div>`;
+}
+function teachDone(how) {
+  const r = RUN, note = (document.getElementById('teach-note') || {}).value || '';
+  r.teach = { done: true, how };
+  S.log.push({ id: uid(), t: Date.now(), date: today(), kind: 'teach', lesson: r.lesson, how, note: note.trim().slice(0, 500), xp: XP.teach });
+  save(); renderDone();
+  toast(`+${XP.teach} XP for teaching it back.`);
+}
+function dadCard(r) {
+  const d = r.dad;
+  if (d && d.done) return `<div class="card quiet"><p><b>Challenge Dad:</b> Dad got ${d.score} of ${d.qs.length}. You got ${r.right} of ${r.total}. +${XP.dad} XP</p></div>`;
+  if (d) {
+    const q = r.items[d.qs[d.i]].q, shown = d.shown;
+    const ans = q.t === 'mcq' ? plain(q.o[q.a]) : q.t === 'num' ? `${q.a}${q.unit ? ' ' + q.unit : ''}` : q.t === 'order' ? q.items.map(plain).join(', ') : q.g.map((g, gi) => `${plain(g)}: ${q.items.filter((it) => it[1] === gi).map((it) => plain(it[0])).join(', ')}`).join('; ');
+    return `<div class="card feature"><div class="step-label">Challenge Dad · question ${d.i + 1} of ${d.qs.length}</div>
+      <p class="small muted">You are the quizmaster. Read it out, let Dad answer, then check.</p>
+      <div class="q-text" style="margin-top:8px">${q.q}</div>
+      ${q.t === 'mcq' ? `<ul class="small">${q.o.map((o) => `<li>${o}</li>`).join('')}</ul>` : ''}
+      ${shown ? `<div class="why"><b>Answer:</b> ${esc(ans)}</div><div class="rate" style="margin-top:10px"><button class="btn small" data-action="dad-mark" data-v="1">Dad got it</button><button class="btn small ghost" data-action="dad-mark" data-v="0">Dad missed it</button></div>`
+      : '<div class="step-nav"><button class="btn soft" data-action="dad-show">Show the answer</button></div>'}</div>`;
+  }
+  return `<div class="card"><div class="row"><span class="chip acc">Challenge Dad</span><b>+${XP.dad} XP</b></div>
+    <p class="small" style="margin-top:8px">Now you be the quizmaster: ask Dad 5 of these questions. Can Dad beat your ${r.right} of ${r.total}?</p>
+    <div class="step-nav"><button class="btn soft" data-action="dad-start">Challenge Dad</button></div></div>`;
+}
+function dadStart() {
+  const r = RUN, qi = r.items.map((it, k) => (it.k === 'q' ? k : -1)).filter((k) => k >= 0);
+  const rightOnes = qi.filter((k) => r.items[k].st && r.items[k].st.right);
+  r.dad = { qs: shuffle(rightOnes.length >= 5 ? rightOnes : qi).slice(0, 5), i: 0, score: 0, shown: false };
+  renderDone();
+}
+function dadMark(v) {
+  const d = RUN.dad;
+  d.score += v; d.i++; d.shown = false;
+  if (d.i >= d.qs.length) {
+    d.done = true;
+    S.log.push({ id: uid(), t: Date.now(), date: today(), kind: 'dad', dad: d.score, of: d.qs.length, briar: RUN.right, briarOf: RUN.total, xp: XP.dad });
+    save();
+    toast(d.score < RUN.right * d.qs.length / RUN.total ? 'You beat Dad.' : 'Dad held his own this time.');
+  }
+  renderDone();
+}
+
+/* ---------------- kitchen labs ---------------- */
+const LAB_STEPS = ['Get ready', 'Predict', 'Do it', 'Results', 'Think about it', 'Conclusion'];
+const labName = (title) => { const s = title.replace(/^Kitchen lab:\s*/i, ''); return s.charAt(0).toUpperCase() + s.slice(1); };
+function labState(id) {
+  S.labs[id] = S.labs[id] || { step: 0, t: Date.now() };
+  return S.labs[id];
+}
+function labHTML(item) {
+  const L = LESSONS[item.lesson], lab = L.lab, ls = labState(item.lesson), k = ls.step || 0;
+  const head = `<div class="step-label">Kitchen lab · ${LAB_STEPS[k]} (${k + 1} of ${LAB_STEPS.length})</div>`;
+  let body = '';
+  if (k === 0) {
+    body = `<h2>${esc(labName(L.title))}</h2><p style="margin-top:6px"><b>Aim:</b> ${lab.aim}</p>
+      <p class="small muted">${lab.time ? `About ${esc(lab.time)}.` : ''}${lab.adult ? ' <b>Ask a grown-up to help with this one.</b>' : ''}</p>
+      <h3>You need</h3><ul class="need">${lab.need.map((n, i) => `<li><input type="checkbox" id="need${i}" ${(ls.need || [])[i] ? 'checked' : ''} data-action="lab-tick" data-list="need" data-i="${i}"><label for="need${i}">${n}</label></li>`).join('')}</ul>
+      <h3>Stay safe</h3><ul class="small">${lab.safety.map((s) => `<li>${s}</li>`).join('')}</ul>
+      <div class="step-nav col"><button class="btn" data-action="lab-next">I've got everything. Let's start</button>
+      ${RUN.kind === 'lesson' ? '<button class="btn ghost" data-action="lab-later">Do the lab another day</button>' : ''}</div>`;
+  } else if (k === 1) {
+    body = `<h2>Predict</h2><p style="margin-top:6px">${lab.predict}</p>
+      <textarea id="lab-text" class="box" rows="3" placeholder="I think... because...">${esc(ls.predict || '')}</textarea>
+      <div class="step-nav"><button class="btn ghost" data-action="lab-back">←</button><button class="btn" data-action="lab-save" data-field="predict">Save my prediction</button></div>`;
+  } else if (k === 2) {
+    body = `<h2>Do it</h2><p class="small muted">Tick each step as you go.</p><ol class="steps-check">${lab.steps.map((s, i) => `<li><label><input type="checkbox" ${(ls.steps || [])[i] ? 'checked' : ''} data-action="lab-tick" data-list="steps" data-i="${i}"><span>${i + 1}. ${s}</span></label></li>`).join('')}</ol>
+      <div class="step-nav"><button class="btn ghost" data-action="lab-back">←</button><button class="btn" data-action="lab-next">Done. Add my results</button></div>`;
+  } else if (k === 3) {
+    const res = ls.results || [];
+    body = `<h2>Results</h2><p class="small muted">Fill in what you measured. Numbers only where you can.</p>
+      <div class="tbl results"><table><thead><tr>${lab.cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>
+      ${lab.rows.map((rw, ri) => `<tr><td><b>${rw}</b></td>${lab.cols.slice(1).map((_, ci) => `<td><input type="text" data-r="${ri}" data-c="${ci}" value="${esc((res[ri] || [])[ci] || '')}" aria-label="${esc(plain(rw))}, ${esc(plain(lab.cols[ci + 1]))}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <div class="step-nav"><button class="btn ghost" data-action="lab-back">←</button><button class="btn" data-action="lab-results">Save my results</button></div>`;
+  } else if (k === 4) {
+    const ans = ls.after || {};
+    ls.ord = ls.ord || {}; // options shuffled once per lab and kept, so going back shows the same order
+    body = `<h2>Think about it</h2>${lab.after.map((q, qi) => {
+      const a = ans[qi];
+      const ord = q.t === 'mcq' ? (ls.ord[qi] = ls.ord[qi] && ls.ord[qi].length === q.o.length ? ls.ord[qi] : shuffle(q.o.map((_, i) => i))) : [];
+      return `<div class="q-text" style="margin-top:14px">${q.q}</div><div class="opts">${ord.map((k2) => {
+        const cls = a === undefined ? '' : k2 === q.a ? 'right' : k2 === a ? 'wrong' : '';
+        return `<button class="opt ${cls}" data-action="lab-q" data-q="${qi}" data-k="${k2}" ${a !== undefined ? 'disabled' : ''}><span>${q.o[k2]}</span></button>`;
+      }).join('')}</div>${a !== undefined ? `<div class="why"><b class="${a === q.a ? 'ok' : 'bad'}">${a === q.a ? 'Right.' : 'Not quite.'}</b> ${q.why}</div>` : ''}`;
+    }).join('')}
+      <div class="step-nav"><button class="btn ghost" data-action="lab-back">←</button><button class="btn" data-action="lab-next" ${lab.after.every((q, qi) => q.t !== 'mcq' || ans[qi] !== undefined) ? '' : 'disabled'}>Next →</button></div>`;
+  } else {
+    body = `<h2>Conclusion</h2><p style="margin-top:6px">${lab.conclusion}</p>
+      ${ls.predict ? `<p class="small muted" style="margin-top:6px"><b>Your prediction was:</b> ${esc(ls.predict)}</p>` : ''}
+      <textarea id="lab-text" class="box" rows="3">${esc(ls.conclusion || '')}</textarea>
+      <div class="step-nav"><button class="btn ghost" data-action="lab-back">←</button><button class="btn" data-action="lab-finish">Finish the lab · +${XP.lab} XP</button></div>`;
+  }
+  return `<div class="card" data-say>${sayBtn()}${head}${body}</div>`;
+}
+function labAction(a, el) {
+  const item = cur(), id = item.lesson, ls = labState(id);
+  const text = () => ((document.getElementById('lab-text') || {}).value || '').trim();
+  if (a === 'lab-tick') { const list = (ls[el.dataset.list] = ls[el.dataset.list] || []); list[+el.dataset.i] = el.checked; ls.t = Date.now(); save(false); return; }
+  if (a === 'lab-next') ls.step = Math.min((ls.step || 0) + 1, LAB_STEPS.length - 1);
+  if (a === 'lab-back') ls.step = Math.max((ls.step || 0) - 1, 0);
+  if (a === 'lab-save') { ls[el.dataset.field] = text(); ls.step++; }
+  if (a === 'lab-results') {
+    const res = [];
+    app().querySelectorAll('.results input').forEach((inp) => { const r = +inp.dataset.r, c = +inp.dataset.c; (res[r] = res[r] || [])[c] = inp.value.trim(); });
+    ls.results = res; ls.step++;
+    const lab = LESSONS[id].lab; ls.cols = lab.cols.map(plain); ls.rows = lab.rows.map(plain); // so the sheet can label the numbers later
+  }
+  if (a === 'lab-q') { ls.after = ls.after || {}; ls.after[+el.dataset.q] = +el.dataset.k; }
+  if (a === 'lab-later') {
+    ls.pending = true; ls.t = Date.now(); save();
+    toast('Saved. The lab waits on your Today page.');
+    item.st = { done: true }; return advance();
+  }
+  if (a === 'lab-finish') {
+    ls.conclusion = text(); ls.done = true; ls.pending = false; ls.date = today(); ls.t = Date.now();
+    addXP(XP.lab, 'lab');
+    save();
+    item.st = { done: true };
+    return advance();
+  }
+  ls.t = Date.now(); save(); renderRun();
+}
+
+/* ---------------- fact games: times tables and division facts ----------------
+   Untimed unless she turns the timer on, and then only ever against her own best. No leaderboards.
+   Each fact keeps how often it was right in a row, so weaker facts come up more often. */
+let GAME = null;
+const ROUND = 20;
+const factKey = (st = S) => `${st.profile.factMode}:${(st.profile.tables || []).join(',')}`;
+function factPool(st = S) {
+  const tabs = st.profile.tables && st.profile.tables.length ? st.profile.tables : [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+  const mode = st.profile.factMode || 'x';
+  return COURSE.facts.filter((f) => tabs.includes(f.t) && (mode === 'both' || f.op === mode));
+}
+function factWeight(f, st = S) {
+  const r = st.facts[f.k];
+  if (!r) return 3;
+  return 1 + Math.max(0, 3 - (r.row || 0)) * 2 + (r.n && r.r / r.n < 0.7 ? 2 : 0);
+}
+function startGame() {
+  const pool = factPool();
+  if (!pool.length) return toast('Pick at least one times table first.');
+  const queue = [];
+  for (let g = 0; queue.length < ROUND && g < 2000; g++) {
+    const total = pool.reduce((a, f) => a + factWeight(f), 0);
+    let x = Math.random() * total, chosen = pool[0];
+    for (const f of pool) { x -= factWeight(f); if (x <= 0) { chosen = f; break; } }
+    if (queue.slice(-4).some((q) => q.k === chosen.k)) continue;
+    if (queue.filter((q) => q.k === chosen.k).length >= (pool.length >= 10 ? 1 : 3)) continue;
+    queue.push(chosen);
+  }
+  GAME = { queue, i: 0, right: 0, firstRight: 0, missed: [], requeued: {}, t0: Date.now(), tq: Date.now(), timed: !!S.profile.timer, wrong: null, id: uid(), xp: 0 };
+  location.hash = '#/game';
+  renderGame();
+}
+function renderGame() {
+  document.body.classList.add('in-run');
+  if (!GAME) { location.hash = '#/games'; return; }
+  if (GAME.over) return renderGameOver();
+  const f = GAME.queue[GAME.i];
+  app().innerHTML = `<div class="run-head"><div class="row between"><button class="back" data-action="game-quit">✕ Stop</button>
+      <span class="small muted">${GAME.timed ? `<span class="timer" id="timer">0:00</span>` : 'No clock'}</span></div>
+    <h1 style="font-size:1.35rem">Times tables</h1>
+    <div class="dots">${GAME.queue.map((_, k) => `<i class="${k < GAME.i ? 'done' : k === GAME.i ? 'on' : ''}"></i>`).join('')}</div></div>
+    <div class="card" id="fact-card">
+      <div class="fact">${esc(f.q)} = ?</div>
+      ${GAME.wrong ? `<div class="why" style="text-align:center"><b>${esc(f.q)} = ${f.a}</b><br><span class="small muted">That one comes back later in this round.</span></div>
+        <div class="step-nav"><button class="btn full" data-action="game-next">Got it →</button></div>`
+      : `<div class="ans-row"><input id="fact-ans" type="text" inputmode="numeric" autocomplete="off" aria-label="Your answer"><button class="btn" data-action="game-check">Enter</button></div>`}
+      <p class="small muted" style="margin-top:10px;text-align:center">${GAME.right} right so far</p></div>`;
+  const inp = document.getElementById('fact-ans');
+  if (inp) inp.focus();
+  tickTimer();
+}
+let timerInt = null;
+function tickTimer() {
+  clearInterval(timerInt);
+  if (!GAME || !GAME.timed || GAME.over) return;
+  const paint = () => { const el = document.getElementById('timer'); if (!el || !GAME) return clearInterval(timerInt); const s = Math.floor((Date.now() - GAME.t0) / 1000); el.textContent = `${Math.floor(s / 60)}:${pad(s % 60)}`; };
+  paint(); timerInt = setInterval(paint, 500);
+}
+function factRec(k) { return (S.facts[k] = S.facts[k] || { n: 0, r: 0, row: 0, t: 0 }); }
+function gameCheck() {
+  const inp = document.getElementById('fact-ans');
+  if (!inp || !GAME) return;
+  const v = inp.value.trim();
+  if (!v) return;
+  const f = GAME.queue[GAME.i], rec = factRec(f.k), ms = Date.now() - GAME.tq;
+  rec.n++; rec.t = Date.now(); rec.ms = ms;
+  if (Number(v) === f.a) {
+    rec.r++; rec.row = (rec.row || 0) + 1;
+    GAME.right++;
+    if (!GAME.requeued[f.k]) { GAME.firstRight++; GAME.xp += XP.fact; }
+    document.getElementById('fact-card').classList.add('flash-ok');
+    save(false);
+    setTimeout(gameAdvance, 180);
+  } else {
+    rec.row = 0;
+    if (!GAME.missed.includes(f.k)) GAME.missed.push(f.k);
+    if (!GAME.requeued[f.k]) { GAME.requeued[f.k] = 1; GAME.queue.splice(Math.min(GAME.i + 4, GAME.queue.length), 0, f); }
+    GAME.wrong = true;
+    save(false);
+    renderGame();
+  }
+}
+function gameAdvance() {
+  if (!GAME) return;
+  GAME.wrong = null; GAME.i++; GAME.tq = Date.now();
+  if (GAME.i >= GAME.queue.length) return gameOver();
+  renderGame();
+}
+function gameOver() {
+  const g = GAME;
+  g.over = true; g.secs = Math.round((Date.now() - g.t0) / 1000);
+  clearInterval(timerInt);
+  const key = factKey(), best = S.best[key];
+  if (g.timed) { g.prevBest = best ? best.secs : null; if (!best || g.secs < best.secs) { S.best[key] = { secs: g.secs, t: Date.now() }; g.newBest = !!best; } }
+  const t = today();
+  S.log.push({ id: g.id, t: Date.now(), date: t, kind: 'fluency', xp: g.xp, n: ROUND, right: g.firstRight, secs: g.secs, timed: g.timed, mode: S.profile.factMode });
+  if (xpOn(t) >= GOAL && !logRec('goal-' + t)) { S.log.push({ id: 'goal-' + t, t: Date.now(), date: t, kind: 'goal', xp: XP.goal }); g.goal = true; }
+  save();
+  renderGameOver();
+  if (g.newBest || g.goal) confetti();
+}
+const mmss = (s) => `${Math.floor(s / 60)}:${pad(s % 60)}`;
+function renderGameOver() {
+  const g = GAME, factBy = {};
+  COURSE.facts.forEach((f) => { factBy[f.k] = f; });
+  app().innerHTML = `<div class="card reward feature"><div class="step-label">Round done</div>
+      <div class="big-score">${g.firstRight} of ${ROUND}</div><p class="muted">right first time</p>
+      <div class="xp" style="margin-top:6px">+${g.xp + (g.goal ? XP.goal : 0)} XP</div>
+      ${g.timed ? `<p style="margin-top:6px">Time: <b>${mmss(g.secs)}</b>${g.newBest ? ' · a new personal best' : g.prevBest ? ` · your best is ${mmss(g.prevBest)}` : ' · your first timed round'}</p>` : ''}</div>
+    ${g.missed.length ? `<div class="card"><h2>Worth another look</h2><p>${g.missed.map((k) => `<b>${esc(factBy[k].q)} = ${factBy[k].a}</b>`).join(' · ')}</p>
+      <p class="small muted" style="margin-top:6px">These come up more often until you have them.</p></div>` : '<div class="card"><p>Every fact right first time.</p></div>'}
+    <div class="step-nav col"><button class="btn" data-action="game-start">Play again</button><a class="btn ghost" href="#/games" data-action="game-done">Back to games</a></div>`;
+}
+function heatMap(st = S) {
+  let h = '<span class="h">×</span>' + Array.from({ length: 11 }, (_, i) => `<span class="h">${i + 2}</span>`).join('');
+  for (let a = 2; a <= 12; a++) {
+    h += `<span class="h">${a}</span>`;
+    for (let b = 2; b <= 12; b++) {
+      const r = st.facts[`${a}x${b}`];
+      const c = !r || !r.n ? 0 : (r.row || 0) >= 3 ? 4 : (r.row || 0) === 2 ? 3 : (r.row || 0) === 1 ? 2 : 1;
+      h += `<span class="c${c}" title="${a} × ${b} = ${a * b}">${a * b}</span>`;
+    }
+  }
+  return `<div class="heat" style="grid-template-columns:34px repeat(11,1fr)">${h}</div>
+    <div class="legend tiny muted"><span><span class="sd" style="background:var(--panel-2)"></span>not yet</span><span><span class="sd" style="background:var(--f-red)"></span>tricky</span><span><span class="sd" style="background:var(--f-yellow)"></span>right once</span><span><span class="sd" style="background:var(--f-green)"></span>twice in a row</span><span><span class="sd" style="background:var(--ok)"></span>got it</span></div>`;
+}
+function renderGames() {
+  const tabs = S.profile.tables || [], mode = S.profile.factMode || 'x', best = S.best[factKey()];
+  const th = theme(), ready = bossReady();
+  const learnt = COURSE.lessons.filter((l) => l.ready && isLearnt(l.id)).length;
+  const lastBoss = (S.log || []).filter((x) => x.kind === 'boss' && x.done).slice(-1)[0];
+  const since = (S.log || []).filter((x) => x.kind === 'lesson' && x.done && (!lastBoss || x.t > lastBoss.t)).length;
+  app().innerHTML = `<section class="hello"><div><h1>Games</h1><p class="sub">Quick practice that earns XP. Never against the clock unless you want it.</p></div></section>
+    <div class="card feature"><h2>Times tables</h2><p class="small muted">${ROUND} facts a round. Facts you find tricky come up more often.</p>
+      <label class="lab small">Tables</label><div class="toggle-row">${Array.from({ length: 12 }, (_, i) => i + 1).map((n) => `<button type="button" class="${tabs.includes(n) ? 'on' : ''}" data-action="tab-toggle" data-n="${n}">${n}</button>`).join('')}
+        <button type="button" data-action="tab-all">All</button></div>
+      <label class="lab small">Facts</label><div class="toggle-row">${[['x', 'Times ×'], ['d', 'Divide ÷'], ['both', 'Both']].map(([k, l]) => `<button type="button" class="${mode === k ? 'on' : ''}" data-action="fact-mode" data-m="${k}">${l}</button>`).join('')}</div>
+      <label class="lab small">Clock</label><div class="toggle-row"><button type="button" class="${S.profile.timer ? '' : 'on'}" data-action="timer" data-v="0">No clock</button><button type="button" class="${S.profile.timer ? 'on' : ''}" data-action="timer" data-v="1">Beat my best time</button></div>
+      ${S.profile.timer ? `<p class="small" style="margin-top:8px">${best ? `Your best for these settings: <b>${mmss(best.secs)}</b>` : 'No best time yet for these settings.'}</p>` : ''}
+      <div class="step-nav"><button class="btn full" data-action="game-start">Play</button></div></div>
+    <div class="card"><h2>Your times tables</h2>${heatMap()}</div>
+    <div class="card"><h2>${th.bossIcon} ${th.boss}</h2>
+      ${ready ? `<p>${BOSS_N} mixed questions from your lessons. Beat it with ${Math.ceil(BOSS_N * 0.7)} or more right, then challenge Dad.</p><div class="step-nav"><button class="btn" data-action="boss">Start the boss round</button></div>`
+      : `<p class="small muted">${learnt < 3 ? `Unlocks once you have learnt 3 lessons (${learnt} so far).` : `Ready after ${plural(BOSS_EVERY - since, 'more lesson')}.`} A new one comes every ${BOSS_EVERY} lessons.</p>`}</div>`;
+}
+
+/* ---------------- pages: Today, Map, Plan, Me, first open, and the parent view ---------------- */
+let MAPF = 'both', ONB = null, parentData = null, parentTimer = null, mapCols = 0;
+
+const hello = (title, sub) => `<section class="hello"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div></section>`;
+const lessonTitle = (id) => (META[id] ? META[id].title : id);
+function onPlan(diff) {
+  if (diff === 0) return 'on plan';
+  return diff > 0 ? `${plural(diff, 'lesson')} ahead` : `${plural(-diff, 'lesson')} to catch up`;
+}
+function subjStats(s, st = S, t = today()) {
+  const ls = subjLessons(s), learnt = ls.filter((l) => isLearnt(l.id, st)).length;
+  const due = ls.filter((l) => l.planDate <= t).length;
+  return { total: ls.length, learnt, known: ls.filter((l) => isKnown(l.id, st)).length, due, diff: learnt - due, next: nextLesson(s, st) };
+}
+function weekStrip(st, info, t) {
+  const ws = weekStart(t);
+  let h = '';
+  for (let i = 0; i < 7; i++) { const d = addDays(ws, i); h += `<span class="dl${d === t ? ' now' : ''}">${DAYS[parseISO(d).getDay()].slice(0, 2)}</span>`; }
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(ws, i), s = dayState(d, st, info, t);
+    h += `<span class="sd ${s}${d === t ? ' is-today' : ''}" title="${fmt(d)}: ${DAY_WORDS[s]}">${parseISO(d).getDate()}</span>`;
+  }
+  return `<div class="wk">${h}</div>
+    <div class="legend tiny muted"><span><span class="sd done"></span>done</span><span><span class="sd todo"></span>today</span><span><span class="sd plan"></span>planned</span><span><span class="sd optional"></span>optional</span><span><span class="sd off"></span>day off</span><span><span class="sd missed"></span>missed</span></div>`;
+}
+function streakCard(st = S) {
+  const t = today(), info = streakInfo(st), nm = nextMilestone(info.now);
+  const lead = info.today ? 'Today counts. ' : info.todayPlanned ? 'Finish a session today to keep it going. ' : '';
+  const goal = !nm ? '' : info.now ? `${plural(nm - info.now, 'more day')} to reach ${nm} in a row.` : 'Finish a session to start your streak.';
+  return `<div class="card"><div class="streak-head"><div class="streak-num">${flame(info.now)}<b>${info.now}</b><span>day streak</span></div>
+      <span class="small muted">Best ${info.best}</span></div>
+    ${weekStrip(st, info, t)}
+    <p class="small" style="margin-top:10px">${lead}${goal}</p>
+    <details class="how"><summary>How the streak works</summary><p>${STREAK_RULES}</p></details></div>`;
+}
+function goalLevelCard() {
+  const x = xpOn(today()), lv = levelOf(xpTotal()), nu = UNLOCKS.find((u) => u.level > lv.level);
+  return `<div class="grid2 section">
+    <div class="card"><div class="goal">${goalRing(x)}<div><b>Daily goal</b><p class="small muted">${x >= GOAL ? 'Reached today. Nice.' : `${x} of ${GOAL} XP today`}</p></div></div></div>
+    <div class="card"><div class="level-row">${avatarHTML()}<div style="flex:1;min-width:0"><b>Level ${lv.level}</b>
+      <div class="bar" style="margin-top:6px"><i style="width:${Math.round((100 * lv.into) / lv.need)}%"></i></div>
+      <p class="tiny muted" style="margin-top:4px">${lv.need - lv.into} XP to level ${lv.level + 1}${nu ? ` · next unlock at level ${nu.level}: ${nu.kind === 'avatar' ? `<span class="emo">${nu.id}</span> ` : ''}${esc(nu.name)}` : ''}</p></div></div></div></div>`;
+}
+function dayLine(t, di) {
+  const name = DAYS_LONG[parseISO(t).getDay()];
+  if (di.kind === 'summer') return `${fmt(t)} · Summer holidays: everything is optional until school starts on ${fmt(COURSE.cal.fullStart)}.`;
+  if (di.kind === 'public') return `${fmt(t)} · ${esc(di.label)}: a day off.`;
+  if (di.kind === 'holiday') return `${fmt(t)} · ${esc(di.label)}: a light day, if you feel like it.`;
+  if (di.kind === 'weekend') return `${fmt(t)} · Weekend: nothing planned.`;
+  return `${fmt(t)} · ${name} is a ${di.subject} day.`;
+}
+
+/* ---------------- Today ---------------- */
+function renderToday() {
+  if (!S.profile.theme) return renderOnboard();
+  const t = today(), di = dayInfo(t), info = streakInfo(), th = theme(), off = dayOff(t);
+  const anyLearnt = COURSE.lessons.some((l) => l.ready && isLearnt(l.id));
+  let p = todayPlan();
+  // a school day with nothing written and nothing to practise still counts, so the streak never breaks for that
+  if (plannedDay(t) && !info.today && p.kind === 'practice' && !p.light && !anyLearnt && !logRec('auto-' + t)) {
+    S.log.push({ id: 'auto-' + t, t: Date.now(), date: t, kind: 'auto', counts: true, xp: 0 });
+    save(); p = todayPlan();
+  }
+  const saved = savedRun();
+  const dayOffBit = di.kind === 'term' && !info.today
+    ? (off ? `<p class="small" style="margin-top:12px">Today is a day off. Your streak is safe. <button class="link small" data-action="day-off-undo">Undo</button></p>`
+      : `<div class="row" style="margin-top:10px"><button class="link dim small" data-action="day-off">Taking today off? (a ski day, cricket, a trip)</button></div>`) : '';
+  // when the half-done run IS today's plan, the Carry on card replaces the plan card rather than sitting on top of a copy
+  const same = !!saved && saved.kind === p.kind && (p.kind === 'start' ? saved.subject === p.subject && saved.part === p.part
+    : p.kind === 'lesson' ? saved.lesson === p.lesson : p.kind === 'practice');
+  let main = '';
+  if (saved) {
+    main += `<div class="card feature"><div class="step-label">Carry on</div><h2>${esc(saved.title)}</h2>
+      <p class="small muted">You stopped part way through. Everything you did is saved.</p>
+      <div class="step-nav"><button class="btn" data-action="resume">Carry on</button><button class="btn ghost" data-action="drop-run">Start fresh</button></div>${same ? dayOffBit : ''}</div>`;
+  }
+  if (same) { /* the Carry on card above is today's plan */ } else if (p.kind === 'start') {
+    const pt = parts(p.subject)[p.part], n = pt.probes.length, first = p.part === 0;
+    const both = ['maths', 'science'].filter((s) => partDone(s, 0)).length;
+    main += `<div class="card${saved ? '' : ' feature'}"><div class="step-label">${first ? (both ? 'Next: your other starting point' : 'Start here') : 'Before your next lessons'}</div>
+      <h2><span class="subj ${p.subject}"></span> ${SUBJ[p.subject]} starting point${parts(p.subject).length > 1 ? `, part ${p.part + 1}` : ''}</h2>
+      <p style="margin-top:6px">${first ? 'This is <b>not a test</b>. It finds what you already know, so the year skips those bits and you never sit through a lesson you do not need.'
+        : `A few questions on ${esc(pt.title.toLowerCase())}, now your lessons are getting close. Anything you already know gets skipped.`}</p>
+      <p class="small muted" style="margin-top:6px">${plural(n, 'question')}, about ${Math.max(5, Math.round(n * 0.6))} minutes.${first ? ` ${both} of 2 starting points done.` : ''}</p>
+      <div class="step-nav"><button class="btn full" data-action="start-today">Start</button></div>${dayOffBit}</div>`;
+  } else if (p.kind === 'lesson') {
+    const m = META[p.lesson], warm = dueReviews(WARMUP, S, p.lesson).length;
+    const optional = di.kind !== 'term' || off;
+    const lead = p.done ? 'Done for today. Keep going?' : di.kind === 'summer' ? 'Optional over summer' : optional ? 'Optional today' : "Today's lesson";
+    const alt = nextLesson(other(m.subject));
+    const swap = !p.done && alt && alt.ready && placementDue(other(m.subject)) === null
+      ? `<button class="btn ghost" data-action="swap">${S.profile.swap === t ? `Back to ${SUBJ[other(m.subject)].toLowerCase()}` : `Swap to ${SUBJ[other(m.subject)].toLowerCase()} today`}</button>` : '';
+    main += `<div class="card${saved ? '' : ' feature'}"><div class="step-label">${lead}</div>
+      <h2><span class="subj ${m.subject}"></span> ${esc(m.title)}</h2>
+      <p class="small muted">${SUBJ[m.subject]} · ${esc(plain(unitOf(m.id).title))} · about ${m.minutes} minutes${warm && !p.done ? `, after a ${plural(warm, 'question')} warm-up` : ''}</p>
+      ${m.kind === 'lab' ? '<p class="small" style="margin-top:6px">This one is a kitchen lab: you need a grown-up nearby and a few things from the kitchen. You can save the lab itself for another day.</p>' : ''}
+      <div class="step-nav col"><button class="btn${p.done ? ' soft' : ''}" data-action="start-today">${p.done ? 'Do the next lesson' : 'Start'}</button>${swap}</div>${dayOffBit}</div>`;
+  } else if (anyLearnt) {
+    const due = dueReviews(PRACTICE_N).length;
+    const why = p.light ? `${esc(di.label)}: a short practice keeps things fresh.`
+      : p.next && !p.next.ready ? `Your next lesson, <b>${esc(p.next.title)}</b>, is still being written. A practice session counts for your streak in the meantime.`
+      : 'A practice session from your lessons.';
+    main += `<div class="card${saved ? '' : ' feature'}"><div class="step-label">${p.done ? 'Done for today' : p.light ? 'Optional' : 'Today'}</div><h2>Practice</h2>
+      <p style="margin-top:6px">${why}</p><p class="small muted">${due ? `${plural(due, 'skill')} due for a review. ` : ''}About 8 minutes.</p>
+      <div class="step-nav"><button class="btn full" data-action="start-today">Start practice</button></div>${dayOffBit}</div>`;
+  } else {
+    main += `<div class="card"><h2>Your next lesson is on its way</h2><p class="small">It is still being written${plannedDay(t) ? ', so today counts for your streak anyway' : ''}. A times tables round in Games keeps your number facts sharp.</p>
+      <div class="step-nav"><a class="btn soft" href="#/games">Games</a></div></div>`;
+  }
+  const boss = bossReady() ? `<div class="card"><h2>${th.bossIcon} ${th.boss} is ready</h2><p class="small muted">${BOSS_N} mixed questions from your lessons, then you can challenge Dad.</p>
+      <div class="step-nav"><button class="btn soft" data-action="boss">Start the boss round</button></div></div>` : '';
+  const labs = pendingLabs().map((id) => `<div class="card"><div class="row"><span class="chip acc">Kitchen lab</span><b>${esc(labName(META[id].title))}</b></div>
+      <p class="small muted" style="margin-top:6px">Waiting for a day when you have time and a grown-up nearby.</p>
+      <div class="step-nav"><button class="btn soft" data-action="lab-open" data-id="${id}">Do the lab</button></div></div>`).join('');
+  // a planned day in the last two that was missed: if it was really a day off she can say so, and the streak comes back
+  const firstDay = [...info.days].sort()[0];
+  const missed = [1, 2].map((k) => addDays(t, -k)).find((d) => firstDay && d > firstDay && dayState(d, S, info, t) === 'missed');
+  const missedHint = missed ? `<div class="card quiet"><p class="small">No session on ${fmt(missed)}. If it was a day off (sport, a trip, feeling unwell), <button class="link small" data-action="day-off-past" data-d="${missed}">mark it as a day off</button> and it will not break your streak.</p></div>` : '';
+  const game = `<div class="card quiet"><div class="row between"><span class="small">Two minutes spare? A times tables round earns XP.</span><a class="btn small soft" href="#/games">Play</a></div></div>`;
+  app().innerHTML = `${hello(`Kia ora, ${esc(S.profile.name || 'Briar')}`, dayLine(t, di))}${main}${boss}${labs}<div class="section">${streakCard()}</div>${missedHint}${goalLevelCard()}<div class="section">${game}</div>`;
+}
+
+/* ---------------- first open: pick a journey and an avatar ---------------- */
+function renderOnboard() {
+  document.body.classList.add('onboard');
+  ONB = ONB || { step: 0, theme: '', avatar: '' };
+  let h = '';
+  if (ONB.step === 0) {
+    h = `${hello('Kia ora, Briar', 'This is your own learning app for maths and science: one short session a day, about 20 minutes.')}
+      <div class="card"><h2>First, pick your journey</h2><p class="small muted">Your year of lessons is drawn as a journey on the map. You can change it any time in Me.</p>
+      <div class="themes">${Object.entries(THEMES).map(([k, th]) => `<button type="button" class="theme-card${ONB.theme === k ? ' on' : ''}" data-action="onb-theme" data-t="${k}">
+        <span class="big emo">${th.icon}</span><b>${th.name}</b><p class="small muted" style="margin-top:4px">${th.blurb}</p></button>`).join('')}</div>
+      <div class="step-nav"><button class="btn" data-action="onb-next" ${ONB.theme ? '' : 'disabled'}>Next →</button></div></div>`;
+  } else if (ONB.step === 1) {
+    const locked = UNLOCKS.filter((u) => u.kind === 'avatar');
+    h = `${hello('Pick your avatar', 'It walks along your map and sits on your Me page.')}
+      <div class="card"><div class="avatars">${STARTER_AVATARS.map((a) => `<button type="button" class="emo${ONB.avatar === a ? ' on' : ''}" data-action="onb-avatar" data-a="${a}">${a}</button>`).join('')}
+        ${locked.map((u) => `<button type="button" class="emo" disabled title="Unlocks at level ${u.level}">${u.id}</button>`).join('')}</div>
+      <p class="small muted" style="margin-top:10px">The faded ones unlock as you earn XP and level up.</p>
+      <div class="step-nav"><button class="btn ghost" data-action="onb-back">←</button><button class="btn" data-action="onb-next" ${ONB.avatar ? '' : 'disabled'}>Next →</button></div></div>`;
+  } else {
+    h = `${hello('How it works', '')}
+      <div class="card"><ul class="small">
+        <li><b>Two starting points first</b>, one for maths and one for science. They are not tests. They find what you already know, so you skip it.</li>
+        <li><b>One session on school days.</b> Maths on Monday, Wednesday and Friday. Science on Tuesday and Thursday. Weekends and holidays are optional.</li>
+        <li><b>Over summer it is all optional</b> until school starts on ${fmt(COURSE.cal.fullStart)}. A few sessions now just gets you ahead.</li>
+        <li><b>Your streak</b> counts the days you finish a session. Weekends, holidays and days off never break it.</li>
+        <li><b>XP and levels.</b> Right answers, lessons and kitchen labs earn XP, and levels unlock new avatars, frames and colours.</li>
+        <li><b>Stars on your map.</b> One for learning a lesson, more for remembering it when it comes back later.</li>
+        <li><b>Dad can see how you are going.</b> If something doesn't make sense, use the link under any question to tell him.</li></ul>
+      <div class="step-nav"><button class="btn ghost" data-action="onb-back">←</button><button class="btn" data-action="onb-done">Let's go</button></div></div>`;
+  }
+  app().innerHTML = h;
+}
+
+/* ---------------- the map: the year as a journey ---------------- */
+function mapList() {
+  return COURSE.lessons.slice().sort((a, b) => a.order - b.order).filter((l) => MAPF === 'both' || l.subject === MAPF);
+}
+function renderMap() {
+  const th = theme(), list = mapList();
+  const cols = window.innerWidth >= 760 ? 8 : 4;
+  mapCols = cols;
+  const gap = 96, rowH = 120, padX = 56, top = 110, bulge = 44;
+  const W = padX * 2 + gap * (cols - 1);
+  const at = (i) => { const r = Math.floor(i / cols), c = i % cols; return { x: padX + gap * (r % 2 ? cols - 1 - c : c), y: top + r * rowH, r }; };
+  const pts = list.map((l, i) => Object.assign({ l }, at(i)));
+  const end = at(list.length), H = end.y + 90;
+  const pathTo = (k) => {
+    let d = `M${padX} ${top - 70} L${pts[0].x} ${pts[0].y}`;
+    for (let i = 1; i <= k && i <= pts.length; i++) {
+      const p = i < pts.length ? pts[i] : end, q = pts[i - 1];
+      if (q.r === p.r) d += ` L${p.x} ${p.y}`;
+      else { const ox = q.x + (q.r % 2 ? -bulge : bulge); d += ` C${ox} ${q.y} ${ox} ${p.y} ${p.x} ${p.y}`; }
+    }
+    return d;
+  };
+  const firstOpen = list.findIndex((l) => !isLearnt(l.id));
+  const doneTo = firstOpen === -1 ? list.length : firstOpen;
+  const next = { maths: nextLesson('maths'), science: nextLesson('science') };
+  const tp = todayPlan();
+  const pinId = tp.lesson || (next.maths || next.science || {}).id;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(th.journey)}: your lessons as a journey">`;
+  svg += `<path class="map-path" d="${pathTo(list.length)}"/>`;
+  if (doneTo > 0) svg += `<path class="map-path-done" d="${pathTo(doneTo - 1)}"/>`;
+  // decorations in the turns between rows
+  for (let r = 0; r < Math.floor((list.length) / cols); r++) {
+    const side = r % 2 ? -1 : 1, x = (side > 0 ? padX + gap * (cols - 1) : padX) + side * 14;
+    svg += `<text class="map-emoji emo" style="font-size:17px" x="${x}" y="${top + r * rowH + rowH / 2 + 2}">${th.marks[r % th.marks.length]}</text>`;
+  }
+  svg += `<g><text class="map-emoji emo" x="${padX}" y="${top - 78}">${th.icon}</text><text class="map-label" x="${padX + 74}" y="${top - 73}">${esc(th.start)}</text></g>`;
+  svg += `<g><text class="map-emoji emo" style="font-size:34px" x="${end.x}" y="${end.y}">${th.endIcon}</text><text class="map-label" x="${end.x}" y="${end.y + 36}">${esc(th.end)}</text></g>`;
+  let lastMonth = '';
+  for (const { l, x, y } of pts) {
+    const learnt = isLearnt(l.id, S), mo = l.planDate.slice(0, 7);
+    if (mo !== lastMonth) { svg += `<text class="map-month" text-anchor="middle" x="${x}" y="${y - 38}">${MONTHS[Number(mo.slice(5)) - 1]}</text>`; lastMonth = mo; }
+    const isNext = next[l.subject] && next[l.subject].id === l.id;
+    const cls = `node ${l.subject} ${isDone(l.id) ? 'done' : isKnown(l.id) ? 'known' : l.ready ? 'todo' : 'soon'}${isNext ? ' next' : ''}${needsPolish(l.id) ? ' dull' : ''}`;
+    const ic = l.kind === 'lab' ? '🧪' : (l.subject === 'maths' ? 'M' : 'S') + lessonNo(l.id);
+    const s = learnt ? stars(l.id) : 0;
+    svg += `<g class="${cls}" data-action="node" data-id="${l.id}" tabindex="0" role="button" aria-label="${esc(l.title)}${learnt ? `, ${s} stars` : ''}">
+      <circle class="c" cx="${x}" cy="${y}" r="24"/><text class="ic${l.kind === 'lab' ? ' emo' : ''}" x="${x}" y="${y}">${ic}</text>
+      ${learnt ? `<text class="st" x="${x}" y="${y + 43}">${[1, 2, 3].map((k) => (k <= s ? '★' : '<tspan class="no">★</tspan>')).join('')}</text>` : ''}
+      ${kept(l.id) ? `<text class="crown emo" x="${x - 21}" y="${y - 17}">👑</text>` : needsPolish(l.id) ? `<text class="crown emo" x="${x - 21}" y="${y - 17}">✨</text>` : ''}</g>`;
+  }
+  const pp = pts.find((p) => p.l.id === pinId);
+  if (pp) svg += `<g transform="translate(${pp.x + 25} ${pp.y - 27})" pointer-events="none"><g class="avatar-pin"><circle r="17" style="fill:var(--panel);stroke:var(--accent);stroke-width:3"/><text class="map-emoji emo" style="font-size:19px" y="1">${esc(S.profile.avatar || th.icon)}</text></g></g>`;
+  svg += '</svg>';
+  const all = COURSE.lessons, learntN = all.filter((l) => isLearnt(l.id)).length, starN = all.reduce((a, l) => a + stars(l.id), 0);
+  app().innerHTML = `${hello(esc(th.journey), `${learntN} of ${all.length} lessons learnt · ${starN} stars`)}
+    <div class="toggle-row" style="margin:0 0 12px">${[['both', 'Both'], ['maths', 'Maths'], ['science', 'Science']].map(([k, n]) => `<button type="button" class="${MAPF === k ? 'on' : ''}" data-action="map-filter" data-f="${k}">${n}</button>`).join('')}</div>
+    <div class="map-wrap">${svg}</div>
+    <div class="map-key"><span><svg width="14" height="14"><circle cx="7" cy="7" r="6" style="fill:var(--maths)"/></svg>maths</span><span><svg width="14" height="14"><circle cx="7" cy="7" r="6" style="fill:var(--science)"/></svg>science</span>
+      <span>pale: known from the starting point</span><span>dashed: still being written</span><span>★ remembered in reviews</span><span class="emo">👑</span><span>kept for a month</span><span class="emo">✨</span><span>worth a polish</span></div>
+    <p class="small muted">Tap any lesson to see it. Stars: one for learning it, a second when you remember it in a review, a third when it is still there a week later.</p>`;
+  const pin = document.querySelector('.avatar-pin');
+  if (pin && pp && pp.y > 500) pin.scrollIntoView({ block: 'center' });
+}
+function openNode(id) {
+  const l = META[id], u = unitOf(id), r = S.review[id];
+  const nx = nextLesson(l.subject), isNext = !!(nx && nx.id === id), learnt = isLearnt(id);
+  let state = '';
+  if (isDone(id)) state = `Learnt on ${fmt(S.lessons[id].date, true)}.`;
+  else if (isKnown(id)) state = 'You already knew this one from your starting point.';
+  else if (!l.ready) state = 'Still being written. It will be ready before you get to it.';
+  else if (isNext) state = `Your next ${SUBJ[l.subject].toLowerCase()} lesson.`;
+  else state = `Comes after ${esc(nx ? nx.title : 'the lessons before it')}.`;
+  let rv = '';
+  if (learnt && r) rv = r.due && r.due <= today() ? 'Due for a review: it comes up in your next warm-up or practice.' : `Next review: ${fmt(r.due)}.`;
+  const btns = [];
+  if (isNext && l.ready && placementDue(l.subject) === null) btns.push(`<button class="btn" data-action="start-lesson" data-id="${id}">Start this lesson</button>`);
+  if (learnt && l.ready) btns.push(`<button class="btn soft" data-action="polish" data-id="${id}">Practise this (3 questions)</button>`);
+  if (isDone(id) && l.ready) btns.push(`<button class="btn ghost" data-action="redo" data-id="${id}">Do the whole lesson again</button>`);
+  if (l.kind === 'lab' && learnt && l.ready && !(S.labs[id] && S.labs[id].done)) btns.push(`<button class="btn soft" data-action="lab-open" data-id="${id}">Do the kitchen lab</button>`);
+  const sh = document.getElementById('sheet');
+  sh.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(l.title)}">
+    <div class="row between"><span class="small muted"><span class="subj ${l.subject}"></span> ${SUBJ[l.subject]} · lesson ${lessonNo(id)}</span><button class="back" data-action="sheet-close">✕ Close</button></div>
+    <h2 style="margin-top:6px">${esc(l.title)}</h2>
+    <p class="small muted">${esc(plain(u.title))} · planned for ${fmt(l.planDate, true)}</p>
+    ${learnt ? `<div style="margin-top:8px">${starsHTML(stars(id))}${kept(id) ? ' <span class="emo">👑</span>' : ''}</div>` : ''}
+    <p style="margin-top:8px">${state}</p>${rv ? `<p class="small muted">${rv}</p>` : ''}
+    ${needsPolish(id) ? '<p class="small" style="margin-top:6px"><span class="emo">✨</span> This one slipped a little in a review. A quick practice brings it back.</p>' : ''}
+    ${btns.length ? `<div class="step-nav col">${btns.join('')}</div>` : ''}</div>`;
+  sh.hidden = false;
+  const f = sh.querySelector('.btn') || sh.querySelector('.back');
+  if (f) f.focus({ preventScroll: true });
+}
+function closeSheet() { const sh = document.getElementById('sheet'); sh.hidden = true; sh.innerHTML = ''; }
+
+/* ---------------- the plan for the year ---------------- */
+function periods() {
+  const c = COURSE.cal, h = c.holidays, out = [{ kind: 'summer', label: 'Summer holidays', from: c.summer.from, to: addDays(c.fullStart, -1) }];
+  let from = c.fullStart, n = 1;
+  for (const hol of h) {
+    if (hol.from > c.planEnd) break;
+    out.push({ kind: 'term', label: `Term ${n++}`, from, to: addDays(hol.from, -1) });
+    out.push({ kind: 'holiday', label: hol.label, from: hol.from, to: hol.to });
+    from = addDays(hol.to, 1);
+  }
+  out.push({ kind: 'term', label: `Term ${n}`, from, to: c.planEnd });
+  return out;
+}
+function renderPlan() {
+  const t = today(), info = streakInfo(), tp = todayPlan();
+  const per = periods();
+  // the year at a glance
+  const first = parseISO(COURSE.cal.summer.from), months = [];
+  for (let i = 0; i < 13; i++) months.push(new Date(first.getFullYear(), first.getMonth() + i, 1));
+  const kindOn = (d) => { const p = per.find((x) => d >= x.from && d <= x.to); return p ? p.kind : 'after'; };
+  const bars = months.map((m) => {
+    const dim = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate(), segs = [];
+    for (let day = 1; day <= dim; day++) {
+      const k = kindOn(isoDate(new Date(m.getFullYear(), m.getMonth(), day)));
+      const lastSeg = segs[segs.length - 1];
+      if (lastSeg && lastSeg.k === k) lastSeg.n++; else segs.push({ k, s: day - 1, n: 1 });
+    }
+    const now = isoDate(m).slice(0, 7) === t.slice(0, 7);
+    return `<div class="b${now ? ' now' : ''}" title="${MONTHS_LONG[m.getMonth()]} ${m.getFullYear()}">${segs.filter((s) => s.k !== 'after').map((s) => `<i class="${s.k === 'summer' ? 'sum' : s.k === 'holiday' ? 'hol' : ''}" style="left:${(100 * s.s) / dim}%;width:${(100 * s.n) / dim}%"></i>`).join('')}</div>`;
+  }).join('');
+  const labels = months.map((m) => `<span class="m">${MONTHS[m.getMonth()].slice(0, 1)}</span>`).join('');
+  const year = `<div class="year" style="grid-template-columns:repeat(13,1fr)">${labels}${bars}</div>
+    <div class="legend tiny muted"><span><span class="sd" style="background:var(--accent)"></span>school term: a session each school day</span><span><span class="sd" style="background:var(--f-yellow)"></span>holidays: light, optional</span><span><span class="sd" style="background:var(--f-orange)"></span>summer: optional</span></div>`;
+  // where she is against the plan
+  const where = ['maths', 'science'].map((s) => {
+    const x = subjStats(s);
+    return `<div class="subject-row"><b><span class="subj ${s}"></span> ${SUBJ[s]}</b><div class="bar ${s}"><i style="width:${Math.round((100 * x.learnt) / x.total)}%"></i></div><span class="small">${x.learnt} of ${x.total}</span></div>
+      <p class="tiny muted" style="margin:4px 0 0 106px">${t < COURSE.cal.fullStart ? (x.learnt ? `${plural(x.learnt, 'lesson')} ahead before term starts` : 'The plan starts in February') : onPlan(x.diff)}${x.known ? ` · ${x.known} known from the starting point` : ''}</p>`;
+  }).join('');
+  // this week, day by day
+  const q = { maths: subjLessons('maths').filter((l) => !isLearnt(l.id)), science: subjLessons('science').filter((l) => !isLearnt(l.id)) };
+  const ws = weekStart(t), wk = [];
+  const what = (r) => (r.kind === 'lesson' ? `${SUBJ[r.subject]}: ${esc(lessonTitle(r.lesson))}` : r.kind === 'start' ? `${SUBJ[r.subject]} starting point` : r.kind === 'practice' ? 'Practice' : r.kind === 'boss' ? 'Boss round' : r.kind === 'lab' ? 'Kitchen lab' : 'Nothing written yet: counted');
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(ws, i), di = dayInfo(d), stt = dayState(d, S, info, t);
+    let w = '';
+    if (stt === 'done') w = S.log.filter((r) => r.date === d && r.counts).map(what).join(' · ');
+    else if (stt === 'off') w = 'Day off';
+    else if (di.kind === 'term') {
+      if (d < t) w = 'Missed';
+      else if (d === t && tp.kind === 'start') w = `${SUBJ[tp.subject]} starting point`;
+      else {
+        const s = d === t && tp.subject ? tp.subject : di.subject, l = q[s].shift();
+        w = l ? `${SUBJ[s]}: ${esc(l.title)}${l.ready ? '' : ' (being written)'}` : `${SUBJ[s]}: practice`;
+      }
+    } else w = di.kind === 'weekend' ? 'Free' : `${esc(di.label)}${di.light && d >= t ? ': an optional short session' : ''}`;
+    wk.push(`<li><span class="day">${fmt(d)}</span><span class="grow small">${w}</span>${d === t ? '<span class="chip acc">today</span>' : ''}</li>`);
+  }
+  // terms and holidays
+  const perRows = per.map((p) => {
+    const ls = COURSE.lessons.filter((l) => l.planDate >= p.from && l.planDate <= p.to);
+    const m = ls.filter((l) => l.subject === 'maths').length, sc = ls.length - m;
+    const now = t >= p.from && t <= p.to;
+    return `<li${now ? ' style="font-weight:700"' : ''}><span class="day">${p.label}</span><span class="grow small">${fmtDM(p.from)} to ${fmtDM(p.to)}${p.kind === 'term' ? ` · ${m} maths and ${sc} science lessons` : ' · optional, light'}</span>${now ? '<span class="chip acc">now</span>' : ''}</li>`;
+  }).join('');
+  // units in the order they come
+  const units = COURSE.units.map((u) => {
+    const ls = COURSE.lessons.filter((l) => l.unit === u.id);
+    const ds = ls.map((l) => l.planDate).sort();
+    return { u, ls, from: ds[0], to: ds[ds.length - 1] };
+  }).filter((x) => x.ls.length).sort((a, b) => a.from.localeCompare(b.from));
+  const unitRows = units.map(({ u, ls, from, to }) => {
+    const n = ls.filter((l) => isLearnt(l.id)).length;
+    const mfrom = MONTHS[parseISO(from).getMonth()], mto = MONTHS[parseISO(to).getMonth()];
+    return `<div class="unit-row"><div><b><span class="subj ${u.subject}"></span> ${esc(plain(u.title))}</b><div class="tiny muted">${mfrom === mto ? mfrom : `${mfrom} to ${mto}`} · ${plural(ls.length, 'lesson')}</div></div>
+      <span class="small muted">${n} of ${ls.length}</span>
+      <div class="mini">${ls.map((l) => `<i class="${isDone(l.id) ? 'done' : isKnown(l.id) ? 'known' : l.ready ? 'ready' : ''}" title="${esc(l.title)}"></i>`).join('')}</div></div>`;
+  }).join('');
+  const lastDate = COURSE.lessons.map((l) => l.planDate).sort().pop();
+  app().innerHTML = `${hello('Your year', 'Cambridge Lower Secondary maths and science: Stage 7 first, then Stage 8 through 2027.')}
+    <div class="card"><h2>The year at a glance</h2>${year}</div>
+    <div class="card"><h2>Where you are</h2>${where}</div>
+    <div class="card"><h2>This week</h2><ul class="list week-plan">${wk.join('')}</ul></div>
+    <div class="card"><h2>Terms and holidays</h2><ul class="list week-plan">${perRows}</ul>
+      <p class="small muted" style="margin-top:8px">The last lessons are planned for ${fmt(lastDate, true)}. After that it is review and boss rounds until the summer holidays.</p></div>
+    <div class="card"><h2>Units</h2><p class="small muted">Each square is a lesson: filled when learnt, outlined when it is ready for you.</p>${unitRows}</div>
+    <div class="card quiet"><h2>2028</h2><p class="small">Stage 9 maths and science, the last stage of Cambridge Lower Secondary, for your Year 9. That plan gets made once this year is done, starting from where you are by then.</p></div>`;
+}
+
+/* ---------------- Me: avatar, locker, settings, history ---------------- */
+function renderMe() {
+  const tot = xpTotal(), lv = levelOf(tot), th = theme(), m = syncMeta();
+  const own = (u) => u.level <= lv.level;
+  const avatars = STARTER_AVATARS.map((a) => ({ kind: 'avatar', id: a, name: '', level: 1 })).concat(UNLOCKS.filter((u) => u.kind === 'avatar'));
+  const frames = [{ kind: 'frame', id: '', name: 'No frame', level: 1 }].concat(UNLOCKS.filter((u) => u.kind === 'frame'));
+  const colours = [{ kind: 'colour', id: '', name: `${th.name} colour`, level: 1 }].concat(UNLOCKS.filter((u) => u.kind === 'colour'));
+  const cur = { avatar: S.profile.avatar || th.icon, frame: S.profile.frame || '', colour: S.profile.colour || '' };
+  const item = (u) => {
+    const ic = u.kind === 'avatar' ? `<span class="ic emo">${u.id}</span>`
+      : u.kind === 'frame' ? `<span class="avatar${u.id ? ' f-' + u.id : ''}" style="width:40px;height:40px;font-size:22px"><span class="emo">${esc(cur.avatar)}</span></span>`
+      : `<span class="sw" style="background:${u.id || th.accent}"></span>`;
+    return `<button type="button" class="lock-item${own(u) ? '' : ' locked'}${cur[u.kind] === u.id ? ' on' : ''}" data-action="equip" data-kind="${u.kind}" data-id="${esc(u.id)}" ${own(u) ? '' : 'disabled'}>
+      ${ic}<div class="tiny" style="margin-top:4px">${esc(u.name)}${own(u) ? '' : `${u.name ? '<br>' : ''}Level ${u.level}`}</div></button>`;
+  };
+  const syncTxt = !COURSE.api ? 'Your progress is saved on this laptop. The progress sheet is not connected yet.'
+    : !studentKey() ? 'Your progress is saved on this laptop only. Open the join link from Dad once to connect it.'
+    : m.lastOk ? `Saved to the progress sheet ${ago(m.lastOk)}.${m.dirtySince && m.dirtySince > m.lastOk ? ' Newer changes are waiting to be saved.' : ''}` : 'Not saved to the sheet yet.';
+  const kinds = { lesson: 'Lesson', start: 'Starting point', practice: 'Practice', boss: 'Boss round', lab: 'Kitchen lab', polish: 'Practice', fluency: 'Times tables', teach: 'Taught it back', dad: 'Challenged Dad', goal: 'Daily goal' };
+  const hist = (S.log || []).filter((x) => kinds[x.kind] && (x.done || !['lesson', 'start', 'practice', 'boss', 'polish', 'lab'].includes(x.kind))).slice(-12).reverse().map((x) => {
+    const d = x.kind === 'lesson' || x.kind === 'polish' || x.kind === 'lab' || x.kind === 'teach' ? esc(lessonTitle(x.lesson)) : x.kind === 'start' ? SUBJ[x.subject] : x.kind === 'fluency' ? `${x.right} of ${x.n} right first time${x.timed ? `, ${mmss(x.secs)}` : ''}` : x.kind === 'dad' ? `Dad got ${x.dad} of ${x.of}` : x.total ? `${x.right} of ${x.total} right` : '';
+    return `<li><span class="when">${fmtDM(x.date)}</span><span class="grow small"><b>${kinds[x.kind]}</b>${d ? ` · ${d}` : ''}</span><span class="small" style="color:var(--gold);font-weight:700">+${x.xp || 0}</span></li>`;
+  }).join('');
+  const offs = (S.profile.daysOff || []).filter((d) => d >= COURSE.cal.fullStart || d >= addDays(today(), -60));
+  app().innerHTML = `<section class="hello">${avatarHTML(S, 72)}<div><h1>${esc(S.profile.name || 'Briar')}</h1><p class="sub">Level ${lv.level} · ${tot} XP</p></div></section>
+    <div class="card"><div class="bar gold"><i style="width:${Math.round((100 * lv.into) / lv.need)}%"></i></div><p class="small muted" style="margin-top:6px">${lv.need - lv.into} XP to level ${lv.level + 1}.</p></div>
+    <div class="card"><h2>Your locker</h2><p class="small muted">Everything here is earned with XP. Tap one to use it.</p>
+      <h3>Avatars</h3><div class="locker">${avatars.map(item).join('')}</div>
+      <h3>Frames</h3><div class="locker">${frames.map(item).join('')}</div>
+      <h3>Colours</h3><div class="locker">${colours.map(item).join('')}</div></div>
+    <div class="card"><h2>Your journey</h2><div class="themes">${Object.entries(THEMES).map(([k, x]) => `<button type="button" class="theme-card${S.profile.theme === k ? ' on' : ''}" data-action="set-theme" data-t="${k}"><span class="big emo">${x.icon}</span><b>${x.name}</b></button>`).join('')}</div></div>
+    <div class="card"><h2>Read aloud</h2><p class="small muted">Adds a "Read to me" button to lessons and questions. Handy when your eyes are tired.</p>
+      <div class="toggle-row"><button type="button" class="${S.profile.readAloud ? '' : 'on'}" data-action="read-aloud" data-v="0">Off</button><button type="button" class="${S.profile.readAloud ? 'on' : ''}" data-action="read-aloud" data-v="1">On</button>
+      ${S.profile.readAloud ? '<button type="button" data-action="say-test">Test it</button>' : ''}</div></div>
+    <div class="card"><h2>Saving</h2><p class="small">${syncTxt}</p>${COURSE.api && studentKey() ? '<div class="step-nav"><button class="btn small soft" data-action="sync-now">Save now</button></div>' : ''}</div>
+    ${helpCard(S, false)}
+    ${hist ? `<div class="card"><h2>Recently</h2><ul class="list">${hist}</ul></div>` : ''}
+    ${offs.length ? `<div class="card quiet"><p class="small">Days off: ${offs.map((d) => fmtDM(d)).join(', ')}.</p></div>` : ''}`;
+}
+const sayTest = () => {
+  if (!('speechSynthesis' in window)) return toast('This browser cannot read aloud.');
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance('Kia ora Briar. This is how questions will sound.');
+  const vs = speechSynthesis.getVoices();
+  u.voice = vs.find((v) => /en-NZ/i.test(v.lang)) || vs.find((v) => /en-AU/i.test(v.lang)) || vs.find((v) => /en-GB/i.test(v.lang)) || null;
+  u.rate = 0.95; speechSynthesis.speak(u);
+};
+
+/* ---------------- the parent view (Dad's link) ---------------- */
+function renderParent() {
+  document.body.classList.add('parent');
+  if (!COURSE.api) {
+    app().innerHTML = `${hello("Briar's learning", 'Parent view')}<div class="card"><h2>Not connected yet</h2><p class="small">The progress sheet is not connected to the app yet. Once it is, Briar's progress shows here and this page keeps itself up to date.</p></div>`;
+    return;
+  }
+  const cached = parentData || (() => { try { return JSON.parse(localStorage.getItem(LS.parentCache)); } catch (e) { return null; } })();
+  if (!cached) { app().innerHTML = '<p class="loading">Loading Briar\'s progress…</p>'; return; }
+  const st = loadedState(cached.state);
+  const synced = cached.syncedAt ? Date.parse(cached.syncedAt) : 0;
+  const stale = cached.fetchedAt && Date.now() - cached.fetchedAt > 15 * 60000;
+  app().innerHTML = `${hello(`${esc(st.profile.name || 'Briar')}'s learning`, `Parent view · ${fmt(today())}`)}
+    <div class="card quiet small">${hasProgress(cached.state) ? `Last saved from Briar's laptop <b>${ago(synced)}</b>${synced ? ` (${fmt(isoDate(new Date(synced)))} ${fmtTime(synced)})` : ''}.` : "Connected, but nothing from Briar's laptop yet. Her progress shows here after her first session with the app linked."}
+      ${stale ? `<br><span class="chip warn" style="margin-top:6px">Could not refresh since ${fmtTime(cached.fetchedAt)}</span>` : `<br><span class="muted">Checked ${ago(cached.fetchedAt)}. This page updates itself every few minutes.</span>`}
+      <div class="row" style="margin-top:10px"><button class="btn small soft" data-action="parent-refresh">Refresh now</button></div></div>
+    ${hasProgress(cached.state) ? parentBody(st) : ''}`;
+}
+function loadedState(raw) {
+  const b = blankState(), s = raw || {};
+  return Object.assign(b, s, { profile: Object.assign(b.profile, s.profile || {}), place: Object.assign(b.place, s.place || {}) });
+}
+function parentBody(st) {
+  const t = today(), info = streakInfo(st), lv = levelOf(xpTotal(st));
+  const wkFrom = weekStart(t), wkLog = (st.log || []).filter((x) => x.counts && x.date >= wkFrom);
+  const wkDays = new Set(wkLog.map((x) => x.date)).size;
+  let planned = 0; for (let i = 0; i < 5; i++) if (plannedDay(addDays(wkFrom, i), st)) planned++;
+  const learntAll = COURSE.lessons.filter((l) => isLearnt(l.id, st)).length;
+  const subj = ['maths', 'science'].map((s) => {
+    const x = subjStats(s, st, t), nx = x.next;
+    const buffer = subjLessons(s).filter((l) => l.ready && !isLearnt(l.id, st)).length;
+    return `<div class="subject-row"><b><span class="subj ${s}"></span> ${SUBJ[s]}</b><div class="bar ${s}"><i style="width:${Math.round((100 * x.learnt) / x.total)}%"></i></div><span class="small">${x.learnt} of ${x.total}</span></div>
+      <p class="small" style="margin:6px 0 0">${t < COURSE.cal.fullStart ? 'Plan starts 1 February.' : `Against the plan: <b>${onPlan(x.diff)}</b>.`} ${x.known ? `${x.known} known from the starting point.` : ''}</p>
+      <p class="small muted" style="margin:2px 0 12px">Next: ${nx ? `${esc(nx.title)} (${nx.id}) ${nx.ready ? '' : '<span class="chip warn">not written yet</span>'}` : 'all done'} · ${plural(buffer, 'written lesson')} ready ahead of her.</p>`;
+  }).join('');
+  const startRows = ['maths', 'science'].map((s) => parts(s).map((pt, i) => {
+    const rec = partRec(s, i, st);
+    if (!rec || !rec.done) return `<li><span class="grow small"><b>${SUBJ[s]}${parts(s).length > 1 ? `, part ${i + 1}` : ''}</b> · ${esc(pt.title)}</span><span class="chip">${i === 0 ? 'not done yet' : 'comes later'}</span></li>`;
+    const v = Object.values(rec.ans || {});
+    const known = pt.probes.filter((pr) => rec.ans[pr.id] === 'right').flatMap((pr) => pr.lessons).filter((id, k, a) => a.indexOf(id) === k && isKnown(id, st));
+    return `<li style="display:block"><div class="small"><b>${SUBJ[s]}${parts(s).length > 1 ? `, part ${i + 1}` : ''}</b> · ${fmt(rec.date, true)} · ${v.filter((x) => x === 'right').length} right, ${v.filter((x) => x === 'wrong').length} wrong, ${v.filter((x) => x === 'skip' || x === 'auto').length} not learnt yet</div>
+      ${known.length ? `<div class="tiny muted" style="margin-top:2px">Skipped as known: ${known.map((id) => esc(lessonTitle(id))).join(', ')}</div>` : ''}</li>`;
+  }).join('')).join('');
+  const kinds = { lesson: 'Lesson', start: 'Starting point', practice: 'Practice', boss: 'Boss round', lab: 'Kitchen lab', polish: 'Polish', fluency: 'Times tables' };
+  const sess = (st.log || []).filter((x) => kinds[x.kind] && (x.done || x.kind === 'fluency')).slice(-15).reverse().map((x) => {
+    const d = x.lesson ? esc(lessonTitle(x.lesson)) : x.kind === 'start' ? SUBJ[x.subject] : x.kind === 'fluency' ? `${x.right} of ${x.n} first time${x.timed ? `, ${mmss(x.secs)}` : ''}` : '';
+    return `<tr><td>${fmtDM(x.date)}</td><td>${kinds[x.kind]}${d ? `: ${d}` : ''}</td><td>${x.total ? `${x.right}/${x.total}` : ''}</td><td>${x.mins || ''}</td><td>${x.xp || 0}</td></tr>`;
+  }).join('');
+  const bosses = (st.log || []).filter((x) => x.kind === 'boss' && x.done);
+  const dads = (st.log || []).filter((x) => x.kind === 'dad');
+  const labsDone = Object.entries(st.labs || {}).filter(([, l]) => l.done);
+  const labsWaiting = Object.entries(st.labs || {}).filter(([, l]) => l.pending && !l.done);
+  const teach = (st.log || []).filter((x) => x.kind === 'teach').slice(-8).reverse();
+  const flags = (st.flags || []).slice(-10).reverse();
+  const mastered = Object.entries(st.facts || {}).filter(([k, r]) => /^(\d+)x(\d+)$/.test(k) && (r.row || 0) >= 3).length;
+  const tablesTxt = (list) => {
+    const n = list.split(',').map(Number).filter(Boolean).sort((a, b) => a - b);
+    const run = n.length > 2 && n.every((v, i) => !i || v === n[i - 1] + 1);
+    return n.length === 1 ? `the ${n[0]} table` : run ? `tables ${n[0]} to ${n[n.length - 1]}` : `tables ${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
+  };
+  const bests = Object.entries(st.best || {}).map(([k, b]) => {
+    const [mode, list] = k.split(':');
+    return `${mode === 'x' ? 'times' : mode === 'd' ? 'dividing' : 'times and dividing'}, ${tablesTxt(list || '')}: ${mmss(b.secs)}`;
+  });
+  const offs = (st.profile.daysOff || []).slice(-10);
+  const written = COURSE.lessons.filter((l) => l.ready).length;
+  const unwritten = COURSE.lessons.slice().sort((a, b) => a.order - b.order).filter((l) => !l.ready).slice(0, 6);
+  return `<div class="kpis section">
+      <div class="kpi"><b>${info.now}</b><span>day streak (best ${info.best})</span></div>
+      <div class="kpi"><b>${learntAll}</b><span>of ${COURSE.lessons.length} lessons learnt</span></div>
+      <div class="kpi"><b>${lv.level}</b><span>level · ${xpTotal(st)} XP</span></div></div>
+    <div class="card section"><h2>This week</h2><p class="small">${wkDays} day${wkDays === 1 ? '' : 's'} with a session${planned ? `, ${planned} planned` : ''}. ${info.today ? 'Done today.' : plannedDay(t, st) ? 'Not done yet today.' : 'Nothing planned today.'}</p>${weekStrip(st, info, t)}</div>
+    <div class="card"><h2>Maths and science</h2>${subj}</div>
+    <div class="card"><h2>Starting points</h2><ul class="list">${startRows}</ul></div>
+    ${sess ? `<div class="card"><h2>Recent sessions</h2><div class="tbl"><table><thead><tr><th>Date</th><th>What</th><th>Right</th><th>Min</th><th>XP</th></tr></thead><tbody>${sess}</tbody></table></div></div>` : ''}
+    ${bosses.length || dads.length ? `<div class="card"><h2>Boss rounds and Challenge Dad</h2><ul class="list">${bosses.slice(-5).reverse().map((b) => `<li><span class="when">${fmtDM(b.date)}</span><span class="grow small">Boss round: ${b.right} of ${b.total}</span></li>`).join('')}
+      ${dads.slice(-5).reverse().map((d) => `<li><span class="when">${fmtDM(d.date)}</span><span class="grow small">Challenged Dad: you got ${d.dad} of ${d.of} (Briar had ${d.briar} of ${d.briarOf})</span></li>`).join('')}</ul></div>` : ''}
+    ${labsDone.length || labsWaiting.length ? `<div class="card"><h2>Kitchen labs</h2><ul class="result-list">${labsDone.map(([id, l]) => `<li><div class="small"><b>${esc(lessonTitle(id))}</b> · ${fmtDM(l.date)}</div>
+        ${l.predict ? `<div class="tiny muted">Predicted: ${esc(l.predict)}</div>` : ''}${labResults(l) ? `<div class="tiny muted">Results: ${esc(labResults(l))}</div>` : ''}${l.conclusion ? `<div class="tiny muted">Concluded: ${esc(l.conclusion)}</div>` : ''}</li>`).join('')}
+      ${labsWaiting.map(([id]) => `<li class="small"><b>${esc(lessonTitle(id))}</b> · waiting for a day with time and a grown-up</li>`).join('')}</ul></div>` : ''}
+    ${teach.length ? `<div class="card"><h2>Teach it back</h2><ul class="list">${teach.map((x) => `<li><span class="when">${fmtDM(x.date)}</span><span class="grow small">${esc(lessonTitle(x.lesson))}: ${['we got stuck', 'some of it', 'they got it'][x.how]}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}</span></li>`).join('')}</ul></div>` : ''}
+    ${flags.length ? `<div class="card"><h2>Confusing bits she flagged</h2><ul class="result-list">${flags.map((f) => `<li><div class="tiny muted">${fmt(f.date)} · ${esc(lessonTitle(f.lesson))} · ${esc(f.where || '')}</div>${f.q ? `<div class="small"><b>${esc(f.q)}</b></div>` : ''}<div class="small">${esc(f.note)}</div></li>`).join('')}</ul></div>` : ''}
+    ${helpCard(st, true)}
+    <div class="card"><h2>Times tables</h2><p class="small">${mastered} of 121 facts (2 to 12) right three times in a row.${bests.length ? ` Best ${bests.length === 1 ? 'time' : 'times'} (only against her own): ${bests.join('; ')}.` : ''}</p>${heatMap(st)}</div>
+    ${offs.length ? `<div class="card quiet"><p class="small">Days off taken: ${offs.map((d) => fmt(d)).join(', ')}.</p></div>` : ''}
+    <div class="card quiet"><h2>Lessons written</h2><p class="small">${written} of ${COURSE.lessons.length} written so far.${unwritten.length ? ` Next to write: ${unwritten.map((l) => `${l.id} ${esc(l.title)} (planned ${fmtDM(l.planDate)})`).join('; ')}.` : ''}</p>
+      <p class="tiny muted" style="margin-top:6px">${esc(COURSE.sources.maths || '')}. ${esc(COURSE.sources.science || '')}.</p></div>`;
+}
+async function parentFetch(loud, again) {
+  if (!COURSE.api) return renderParent();
+  try {
+    const j = await api('GET', { k: parentKey() });
+    if (!j.ok) throw new Error(j.error || 'not allowed');
+    parentData = { state: j.state, syncedAt: j.syncedAt, fetchedAt: Date.now() };
+    localStorage.setItem(LS.parentCache, JSON.stringify(parentData));
+    if (loud) toast('Up to date.');
+  } catch (e) {
+    if (loud) toast(navigator.onLine ? 'Could not reach the progress sheet just now. Trying again.' : 'Offline just now. It will refresh when you are back online.');
+    // Google's script now and then never answers, so one more try straight away rather than in 5 minutes
+    if (!again && navigator.onLine) setTimeout(() => parentFetch(false, true), 5000);
+  }
+  renderParent();
+}
+
+/* ---------------- what goes to the progress sheet ---------------- */
+// a lab's results table as one line: 'Towel A: Test 1 (g) 10, Test 2 (g) 11; Towel B: ...'
+function labResults(l) {
+  return (l.results || []).map((r, i) => [r || [], i]).filter(([r]) => r.some((v) => v)).map(([r, i]) => {
+    const vals = r.map((v, j) => (l.cols ? `${l.cols[j + 1]} ${v || '-'}` : v || '-')).join(', ');
+    return l.rows ? `${l.rows[i]}: ${vals}` : vals;
+  }).join('; ');
+}
+function buildSummary(st) {
+  const t = today(), info = streakInfo(st), lv = levelOf(xpTotal(st)), hs = helpStats(st);
+  const wkFrom = weekStart(t), wkDays = new Set((st.log || []).filter((x) => x.counts && x.date >= wkFrom).map((x) => x.date)).size;
+  const sx = { maths: subjStats('maths', st, t), science: subjStats('science', st, t) };
+  const kinds = { lesson: 'Lesson', start: 'Starting point', practice: 'Practice', boss: 'Boss round', lab: 'Kitchen lab', polish: 'Polish', fluency: 'Times tables' };
+  const bosses = (st.log || []).filter((x) => x.kind === 'boss' && x.done);
+  const dads = (st.log || []).filter((x) => x.kind === 'dad');
+  const mastered = Object.entries(st.facts || {}).filter(([k, r]) => /^(\d+)x(\d+)$/.test(k) && (r.row || 0) >= 3).length;
+  const nextUnwritten = COURSE.lessons.slice().sort((a, b) => a.order - b.order).find((l) => !l.ready);
+  const startTxt = (s) => parts(s).map((pt, i) => { const r = partRec(s, i, st); return `part ${i + 1}: ${r && r.done ? `done ${fmt(r.date)}` : 'not yet'}`; }).join(', ');
+  const summary = [
+    ['Last updated', `${fmt(t, true)} ${fmtTime(Date.now())}`],
+    ['Today', info.today ? 'Done' : dayOff(t, st) ? 'Day off' : plannedDay(t, st) ? 'Not done yet' : 'Nothing planned (optional day)'],
+    ['Streak (days in a row)', String(info.now)],
+    ['Best streak', String(info.best)],
+    ['Days with a session this week', String(wkDays)],
+    ['Level and XP', `Level ${lv.level}, ${xpTotal(st)} XP`],
+    ['XP today', String(xpOn(t, st))],
+    ...['maths', 'science'].flatMap((s) => [
+      [`${SUBJ[s]} lessons learnt`, `${sx[s].learnt} of ${sx[s].total}${sx[s].known ? ` (${sx[s].known} known from the starting point)` : ''}`],
+      [`${SUBJ[s]} against the plan`, t < COURSE.cal.fullStart ? 'Plan starts 1 February' : onPlan(sx[s].diff)],
+      [`Next ${s} lesson`, sx[s].next ? `${sx[s].next.id} ${sx[s].next.title}${sx[s].next.ready ? '' : ' (not written yet)'}` : 'All done'],
+      [`${SUBJ[s]} starting point`, startTxt(s)],
+    ]),
+    ['Boss rounds', bosses.length ? `${bosses.length} played; last ${bosses[bosses.length - 1].right} of ${bosses[bosses.length - 1].total} on ${fmt(bosses[bosses.length - 1].date)}` : 'None yet'],
+    ['Challenge Dad', dads.length ? dads.slice(-3).map((d) => `Dad ${d.dad}/${d.of} v Briar ${d.briar}/${d.briarOf}`).join('; ') : 'Not yet'],
+    ['Kitchen labs', `${Object.values(st.labs || {}).filter((l) => l.done).length} done, ${Object.values(st.labs || {}).filter((l) => l.pending && !l.done).length} waiting`],
+    ['Teach it back', String((st.log || []).filter((x) => x.kind === 'teach').length)],
+    ['Confusing bits flagged', String((st.flags || []).length)],
+    ['Times tables facts with 3 right in a row (2 to 12)', `${mastered} of 121`],
+    ['Days off', (st.profile.daysOff || []).length ? (st.profile.daysOff || []).slice(-8).map((d) => fmt(d)).join(', ') : 'None'],
+    ...hs.rows.map((r) => [`After a miss: ${r.label.toLowerCase()}`, r.n ? `${r.n} time${r.n === 1 ? '' : 's'}; right next time ${nextTimeTxt(r)}` : '-']),
+    ['Questions like it, right first go', hs.twinOf ? `${hs.twinRight} of ${hs.twinOf}` : '-'],
+    ['Right but guessed', String(hs.guessed)],
+    ['Lessons written', `${COURSE.lessons.filter((l) => l.ready).length} of ${COURSE.lessons.length}${nextUnwritten ? `; next to write ${nextUnwritten.id} ${nextUnwritten.title}, planned for ${fmt(nextUnwritten.planDate, true)}` : ''}`],
+    ['App version', VERSION],
+  ];
+  const sessions = (st.log || []).filter((x) => kinds[x.kind] && (x.done || x.kind === 'fluency')).slice().reverse().map((x) => [
+    fmt(x.date, true), fmtTime(x.t), kinds[x.kind], x.subject ? SUBJ[x.subject] : '', x.lesson ? `${x.lesson} ${lessonTitle(x.lesson)}` : '',
+    x.kind === 'fluency' ? `${x.right}/${x.n}` : x.total ? `${x.right}/${x.total}` : '', x.kind === 'fluency' ? (x.timed ? mmss(x.secs) : '') : String(x.mins || ''), String(x.xp || 0)]);
+  const skills = COURSE.lessons.slice().sort((a, b) => a.order - b.order).filter((l) => isLearnt(l.id, st) || (st.lessons[l.id] && st.lessons[l.id].back)).map((l) => {
+    const r = st.review[l.id] || {}, rec = st.lessons[l.id] || {};
+    return [l.id, SUBJ[l.subject], plain(unitOf(l.id).title), l.title, rec.done ? `Learnt ${fmt(rec.date, true)}` : rec.known ? 'Known from the starting point' : 'Sent back to learn properly',
+      '★'.repeat(stars(l.id, st)) + (kept(l.id, st) ? ' kept' : ''), String(r.box || ''), r.due ? fmt(r.due, true) : '', r.last ? fmt(r.last, true) : ''];
+  });
+  const start = ['maths', 'science'].flatMap((s) => parts(s).flatMap((pt, i) => {
+    const rec = partRec(s, i, st);
+    if (!rec) return [];
+    return pt.probes.filter((pr) => rec.ans && rec.ans[pr.id]).map((pr) => [SUBJ[s], `Part ${i + 1}`, `${pr.id} ${plain(pr.q.q).slice(0, 140)}`,
+      { right: 'Right', wrong: 'Wrong', skip: "Hasn't learnt it yet", auto: 'Skipped (earlier answer was not right)' }[rec.ans[pr.id]] || rec.ans[pr.id], pr.lessons.join(', ')]);
+  }));
+  const boss = bosses.slice().reverse().map((b) => {
+    const d = dads.find((x) => x.t > b.t && x.t - b.t < 3 * 3600000);
+    return [fmt(b.date, true), `${b.right}/${b.total}`, d ? `${d.dad}/${d.of}` : ''];
+  });
+  const labs = Object.entries(st.labs || {}).filter(([, l]) => l.done || l.pending).map(([id, l]) => [l.date ? fmt(l.date, true) : '', 'Kitchen lab', `${id} ${lessonTitle(id)}`,
+    l.done ? `Predicted: ${l.predict || '-'} | Results: ${labResults(l) || '-'} | Concluded: ${l.conclusion || '-'}` : 'Waiting to be done'])
+    .concat((st.log || []).filter((x) => x.kind === 'teach').map((x) => [fmt(x.date, true), 'Teach it back', `${x.lesson} ${lessonTitle(x.lesson)}`, `${['We got stuck', 'Some of it', 'They got it'][x.how]}${x.note ? `. ${x.note}` : ''}`]));
+  const flags = (st.flags || []).slice().reverse().map((f) => [fmt(f.date, true), `${f.lesson || ''} ${f.lesson ? lessonTitle(f.lesson) : ''}`.trim(), f.where || '', f.q || '', f.note]);
+  return { summary, sessions, skills, start, boss, labs, flags };
+}
+
+/* ---------------- routing ---------------- */
+let lastDay = '', lastRender = 0;
+const currentPage = () => (location.hash || '#/today').replace(/^#\/?/, '').split('/')[0];
+function setTab(name) { document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name)); }
+function paintXP() {
+  const p = document.getElementById('xp-pill');
+  if (!p) return;
+  if (MODE !== 'student' || !S || !S.profile.theme || !COURSE) { p.hidden = true; return; }
+  const tot = xpTotal();
+  p.hidden = false;
+  p.textContent = `Level ${levelOf(tot).level} · ${tot} XP`;
+}
+function route() {
+  if (/^#(join|parent)=/.test(location.hash)) { readHashKeys(); location.reload(); return; } // a link opened in a tab that already had the app
+  const page = currentPage();
+  closeSheet();
+  stopSpeaking();
+  lastDay = today(); lastRender = Date.now();
+  if (MODE === 'parent') return renderParent();
+  if (updateWaiting && !['run', 'game'].includes(page)) { location.reload(); return; }
+  document.body.classList.remove('onboard');
+  if (page !== 'run' && RUN) { saveRun(); RUN = null; }
+  if (page !== 'game' && GAME) { GAME = null; clearInterval(timerInt); }
+  document.body.classList.toggle('in-run', page === 'run' || page === 'game');
+  window.scrollTo(0, 0);
+  paintXP();
+  switch (page) {
+    case 'run':
+      if (RUN) return renderRun();
+      if (savedRun()) return guard(resumeRun)();
+      location.hash = '#/today'; return;
+    case 'game':
+      if (GAME) return renderGame();
+      location.hash = '#/games'; return;
+    case 'map': setTab('map'); return renderMap();
+    case 'games': setTab('games'); return renderGames();
+    case 'plan': setTab('plan'); return renderPlan();
+    case 'me': setTab('me'); return renderMe();
+    default: setTab('today'); return renderToday();
+  }
+}
+
+/* ---------------- answering ---------------- */
+function qItem() { const it = cur(); return it && it.k === 'q' ? it : null; }
+function answerPick(k) {
+  const it = qItem(); if (!it) return;
+  const st = qState(it); if (st.done) return;
+  st.picked = k; st.tries++; st.right = k === it.q.a; st.done = true;
+  onAnswered(it);
+}
+function answerNum() {
+  const it = qItem(); if (!it) return;
+  const st = qState(it); if (st.done) return;
+  const raw = (document.getElementById('ans') || {}).value || '';
+  st.input = raw;
+  const r = checkNum(it.q, raw);
+  if (r.bad) { st.nudge = r.empty ? 'Type your answer first.' : 'That does not look like a number. Try something like 12, −4, 3/4, 1 1/2 or 2.5.'; saveRun(); return renderRun(); }
+  if (r.formMsg) { st.nudge = r.formMsg; saveRun(); return renderRun(); }
+  st.tries++;
+  if (r.ok) { st.right = true; st.done = true; st.nudge = ''; return onAnswered(it); }
+  // in a lesson a typed answer gets a second go, with a hint when it is a common slip
+  if (runMode(it) === 'learn' && st.tries === 1) { st.nudge = r.hint || 'Not quite. Check your working and have another go.'; saveRun(); return renderRun(); }
+  st.right = false; st.done = true; st.nudge = '';
+  onAnswered(it);
+}
+function sortTok(i) {
+  const it = qItem(); if (!it) return;
+  const st = qState(it); if (st.done) return;
+  st.sel = st.sel === i ? undefined : i;
+  saveRun(); renderRun();
+}
+function sortPlace(i, g) {
+  const it = qItem(); if (!it) return;
+  const st = qState(it); if (st.done || i === undefined || Number.isNaN(i)) return;
+  if (g < 0) delete st.placed[i]; else st.placed[i] = g;
+  st.sel = undefined;
+  saveRun(); renderRun();
+}
+function answerSort() {
+  const it = qItem(); if (!it) return;
+  const st = qState(it); if (st.done) return;
+  if (it.q.items.some((_, i) => st.placed[i] === undefined)) return toast('Put every one in a group first.');
+  st.tries++; st.sel = undefined; st.right = it.q.items.every((x, i) => st.placed[i] === x[1]); st.done = true;
+  onAnswered(it);
+}
+function orderMove(p, d) {
+  const it = qItem(); if (!it) return;
+  const st = qState(it), q = p + d; if (st.done || q < 0 || q >= st.arr.length) return;
+  [st.arr[p], st.arr[q]] = [st.arr[q], st.arr[p]];
+  saveRun(); renderRun();
+}
+function answerOrder() {
+  const it = qItem(); if (!it) return;
+  const st = qState(it); if (st.done) return;
+  st.tries++; st.right = st.arr.every((k, pos) => k === pos); st.done = true;
+  onAnswered(it);
+}
+function markGuessed() {
+  const it = qItem(); if (!it) return;
+  const st = it.st; if (!st || !st.right || st.guessed) return;
+  st.guessed = true;
+  // an honest guess is not remembering: put the skill back where it was and bring it back tomorrow
+  if (st.prev) S.review[it.lesson] = Object.assign(st.prev, { due: addDays(today(), 1), t: Date.now() });
+  else if (S.review[it.lesson]) Object.assign(S.review[it.lesson], { due: addDays(today(), 1), t: Date.now() });
+  const f = (S.followups || []).filter((x) => x.key === it.key && x.date === today()).pop();
+  if (f) { f.right = false; f.guessed = true; }
+  startMiss(it, true);
+  saveRun(); renderRun();
+}
+function openTwin() {
+  const it = qItem(); if (!it || !it.st) return;
+  const ui = it.st.ui || (it.st.ui = { t0: Date.now() });
+  const tw = makeTwin(it);
+  if (!tw || !['mcq', 'num'].includes(tw.t)) return toast('No question like it for this one. Have a look at the step by step.');
+  ui.twin = tw;
+  saveRun(); renderRun();
+  const ti = document.getElementById('twin-ans'); if (ti) ti.focus({ preventScroll: true });
+}
+function twinDone(it, right) {
+  const ts = it.st.ui.twinSt;
+  ts.done = true; ts.right = right; ts.nudge = '';
+  updMiss(it, { twin: right });
+  if (right) addXP(XP.twin, 'twin');
+  saveRun(); renderRun();
+}
+function twinPick(k) {
+  const it = qItem(); if (!it || !it.st.ui || !it.st.ui.twinSt || it.st.ui.twinSt.done) return;
+  it.st.ui.twinSt.picked = k;
+  twinDone(it, k === it.st.ui.twin.a);
+}
+function twinNum() {
+  const it = qItem(); if (!it || !it.st.ui || !it.st.ui.twinSt || it.st.ui.twinSt.done) return;
+  const ts = it.st.ui.twinSt, raw = (document.getElementById('twin-ans') || {}).value || '';
+  ts.input = raw;
+  const r = checkNum(it.st.ui.twin, raw);
+  if (r.bad) { ts.nudge = r.empty ? 'Type your answer first.' : 'That does not look like a number.'; return renderRun(); }
+  if (r.formMsg) { ts.nudge = r.formMsg; return renderRun(); }
+  twinDone(it, !!r.ok);
+}
+function ownCheck() {
+  const it = qItem(); if (!it || !it.st.ui) return;
+  const v = ((document.getElementById('own-text') || {}).value || '').trim();
+  if (v.length < 3) return toast('Write a sentence first, in your own words.');
+  it.st.ui.ownText = v.slice(0, 600);
+  updMiss(it, { own: it.st.ui.ownText });
+  addXP(XP.own, 'own');
+  saveRun(); renderRun();
+}
+function sendFlag() {
+  const box = document.getElementById('flag-note');
+  const note = ((box || {}).value || '').trim();
+  if (!note) return toast('Write a few words about what is confusing.');
+  const it = cur() || {};
+  (S.flags = S.flags || []).push({ id: uid(), t: Date.now(), date: today(), lesson: it.lesson || (RUN && RUN.lesson) || '', key: it.key || '', where: it.src || it.k || '',
+    q: it.q ? plain(it.q.q).slice(0, 160) : it.title ? plain(it.title).slice(0, 160) : '', note: note.slice(0, 1000) });
+  save();
+  toast('Sent to Dad. Thank you, that really helps.');
+  const d = box.closest('details'); if (d) d.open = false;
+  box.value = '';
+}
+function markDayOff(d) {
+  if (!dayOff(d)) S.profile.daysOff = (S.profile.daysOff || []).concat(d).sort();
+  save();
+}
+
+/* ---------------- every button in the app ---------------- */
+const ACTIONS = {
+  // Today
+  'start-today': () => startToday(),
+  'start-lesson': (el) => { closeSheet(); return startLesson(el.dataset.id, true); },
+  resume: () => resumeRun(),
+  'drop-run': (el) => { if (!armed(el, 'Tap again to start fresh')) return; clearRun(); renderToday(); },
+  swap: () => { const t = today(); S.profile.swap = S.profile.swap === t ? '' : t; save(false); renderToday(); },
+  'day-off': (el) => { if (!armed(el, 'Tap again to take today off')) return; markDayOff(today()); renderToday(); toast('Enjoy your day off. Your streak is safe.'); },
+  'day-off-past': (el) => { if (!armed(el, 'Tap again to mark it a day off')) return; markDayOff(el.dataset.d); route(); toast('Marked as a day off.'); },
+  'day-off-undo': () => { const t = today(); S.profile.daysOff = (S.profile.daysOff || []).filter((d) => d !== t); save(); renderToday(); },
+  boss: () => startBoss(),
+  'lab-open': (el) => { closeSheet(); return startLabOnly(el.dataset.id); },
+  polish: (el) => { closeSheet(); return startPolish(el.dataset.id); },
+  redo: (el) => { closeSheet(); return startLesson(el.dataset.id, false); },
+  // Map
+  node: (el) => openNode(el.dataset.id),
+  'sheet-close': () => closeSheet(),
+  'map-filter': (el) => { MAPF = el.dataset.f; renderMap(); },
+  // first open
+  'onb-theme': (el) => { ONB.theme = el.dataset.t; document.documentElement.style.setProperty('--accent', THEMES[ONB.theme].accent); renderOnboard(); },
+  'onb-avatar': (el) => { ONB.avatar = el.dataset.a; renderOnboard(); },
+  'onb-next': () => { ONB.step++; renderOnboard(); window.scrollTo(0, 0); },
+  'onb-back': () => { ONB.step = Math.max(0, ONB.step - 1); renderOnboard(); },
+  'onb-done': () => { S.profile.theme = ONB.theme; S.profile.avatar = ONB.avatar; ONB = null; save(); applyLook(); route(); },
+  // a run
+  leave: (el) => {
+    if (!RUN) { location.hash = '#/today'; return; }
+    const started = RUN.i > 0;
+    if (started && !RUN.finished && !armed(el, 'Tap again to leave')) return;
+    stopSpeaking();
+    if (!RUN.finished && started) { saveRun(); toast('Your place is saved. Carry on from Today.'); } else clearRun();
+    RUN = null; location.hash = '#/today';
+  },
+  next: () => { const it = qItem(); if (it && it.st && it.st.ui && it.st.ui.t0) updMiss(it, { secs: Math.round((Date.now() - it.st.ui.t0) / 1000) }); advance(); },
+  back: () => back(),
+  reveal: () => { const it = cur(); it.shown = (it.shown || 0) + 1; saveRun(); renderRun(); },
+  home: () => { RUN = null; clearRun(); },
+  pick: (el) => answerPick(Number(el.dataset.k)),
+  'num-check': () => answerNum(),
+  tok: (el) => sortTok(Number(el.dataset.i)),
+  grp: (el) => { const it = qItem(); if (it && it.st && it.st.sel !== undefined) sortPlace(it.st.sel, Number(el.dataset.g)); },
+  'sort-check': () => answerSort(),
+  ord: (el) => orderMove(Number(el.dataset.p), Number(el.dataset.d)),
+  'ord-check': () => answerOrder(),
+  'not-learnt': () => { const it = qItem(); if (!it) return; const st = qState(it); if (st.done) return; st.skip = true; st.done = true; onAnswered(it); },
+  guessed: () => markGuessed(),
+  twin: () => openTwin(),
+  'twin-pick': (el) => twinPick(Number(el.dataset.k)),
+  'twin-check': () => twinNum(),
+  own: () => { const it = qItem(); if (!it) return; (it.st.ui = it.st.ui || { t0: Date.now() }).ownOpen = true; saveRun(); renderRun(); const o = document.getElementById('own-text'); if (o) o.focus({ preventScroll: true }); },
+  'own-check': () => ownCheck(),
+  'own-rate': (el) => { const it = qItem(); if (!it || !it.st.ui) return; it.st.ui.ownRate = Number(el.dataset.r); updMiss(it, { rate: it.st.ui.ownRate }); saveRun(); renderRun(); },
+  flag: () => sendFlag(),
+  say: (el) => speak(el),
+  'teach-open': () => { RUN.teach = { open: true }; renderDone(); },
+  'teach-how': (el) => teachDone(Number(el.dataset.v)),
+  'dad-start': () => dadStart(),
+  'dad-show': () => { RUN.dad.shown = true; renderDone(); },
+  'dad-mark': (el) => dadMark(Number(el.dataset.v)),
+  // games
+  'game-start': () => startGame(),
+  'game-check': () => gameCheck(),
+  'game-next': () => gameAdvance(),
+  'game-quit': (el) => { if (GAME && GAME.i > 0 && !GAME.over && !armed(el, 'Tap again to stop')) return; GAME = null; clearInterval(timerInt); location.hash = '#/games'; },
+  'game-done': () => { GAME = null; },
+  'tab-toggle': (el) => { const n = Number(el.dataset.n), t = S.profile.tables || []; S.profile.tables = t.includes(n) ? t.filter((x) => x !== n) : t.concat(n).sort((x, y) => x - y); save(false); renderGames(); },
+  'tab-all': () => { S.profile.tables = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]; save(false); renderGames(); },
+  'fact-mode': (el) => { S.profile.factMode = el.dataset.m; save(false); renderGames(); },
+  timer: (el) => { S.profile.timer = el.dataset.v === '1'; save(false); renderGames(); },
+  // Me
+  equip: (el) => { const k = el.dataset.kind, id = el.dataset.id; if (k === 'avatar') S.profile.avatar = id; else if (k === 'frame') S.profile.frame = id; else S.profile.colour = id; save(); applyLook(); renderMe(); },
+  'set-theme': (el) => { S.profile.theme = el.dataset.t; save(); applyLook(); renderMe(); },
+  'read-aloud': (el) => { S.profile.readAloud = el.dataset.v === '1'; save(false); renderMe(); },
+  'say-test': () => sayTest(),
+  'sync-now': () => {
+    if (MODE !== 'student') return;
+    if (!COURSE.api || !studentKey()) return toast('Saved on this laptop. The join link from Dad connects it to the progress sheet.');
+    syncNow({ loud: true });
+  },
+  // parent view
+  'parent-refresh': () => parentFetch(true),
+};
+document.addEventListener('click', guard((ev) => {
+  if (ev.target.id === 'sheet') return closeSheet();
+  const el = ev.target.closest('[data-action]');
+  if (!el || el.disabled) return;
+  const a = el.dataset.action;
+  if (a.startsWith('lab-') && a !== 'lab-open') return labAction(a, el);
+  const fn = ACTIONS[a];
+  if (fn) { lastRender = Date.now(); return fn(el, ev); }
+}));
+// the step by step under a wrong answer: note that it was opened, and keep it open if the screen redraws
+document.addEventListener('toggle', (ev) => {
+  const d = ev.target;
+  if (!d.matches || !d.matches('.miss details[data-track]')) return;
+  const it = qItem(); if (!it || !it.st || !it.st.ui) return;
+  if (it.st.ui.moreOpen === d.open) return;
+  it.st.ui.moreOpen = d.open;
+  if (d.open) updMiss(it, { more: true });
+  saveRun();
+}, true);
+document.addEventListener('input', (ev) => {
+  if (ev.target.id === 'own-text') { const it = qItem(); if (it && it.st && it.st.ui) it.st.ui.ownDraft = ev.target.value; }
+});
+
+/* ---------------- drag and drop for sorting questions ---------------- */
+document.addEventListener('dragstart', (ev) => {
+  const t = ev.target.closest && ev.target.closest('.tok[draggable="true"]');
+  if (!t) return;
+  ev.dataTransfer.setData('text/plain', t.dataset.i);
+  ev.dataTransfer.effectAllowed = 'move';
+  t.classList.add('dragging');
+});
+document.addEventListener('dragend', () => {
+  document.querySelectorAll('.tok.dragging, [data-drop].hover').forEach((x) => x.classList.remove('dragging', 'hover'));
+});
+document.addEventListener('dragover', (ev) => {
+  const z = ev.target.closest && ev.target.closest('[data-drop]');
+  if (!z) return;
+  ev.preventDefault();
+  ev.dataTransfer.dropEffect = 'move';
+  document.querySelectorAll('[data-drop].hover').forEach((x) => { if (x !== z) x.classList.remove('hover'); });
+  z.classList.add('hover');
+});
+document.addEventListener('drop', guard((ev) => {
+  const z = ev.target.closest && ev.target.closest('[data-drop]');
+  if (!z) return;
+  ev.preventDefault();
+  const raw = ev.dataTransfer.getData('text/plain');
+  if (raw === '') return;
+  sortPlace(Number(raw), z.dataset.drop === 'pool' ? -1 : Number(z.dataset.drop));
+}));
+
+/* ---------------- keyboard: Enter, and A to D or 1 to 4 for choices ---------------- */
+document.addEventListener('keydown', guard((ev) => {
+  const sheet = document.getElementById('sheet');
+  if (ev.key === 'Escape' && sheet && !sheet.hidden) return closeSheet();
+  const tg = ev.target, tag = tg && tg.tagName;
+  if (ev.key === 'Enter' && tag === 'INPUT') {
+    const act = { ans: 'num-check', 'twin-ans': 'twin-check', 'fact-ans': 'game-check' }[tg.id];
+    if (act) { ev.preventDefault(); const b = document.querySelector(`#app [data-action="${act}"]`); if (b) b.click(); }
+    return;
+  }
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if ((ev.key === 'Enter' || ev.key === ' ') && tg && tg.getAttribute && tg.getAttribute('role') === 'button' && !/^(BUTTON|A)$/.test(tag)) {
+    ev.preventDefault();
+    tg.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return;
+  }
+  if (ev.key === 'Enter') {
+    if (/^(BUTTON|A|SUMMARY)$/.test(tag)) return; // the focused control handles it
+    // never skips the help after a miss, and ignores a quick double press
+    if (Date.now() - lastRender < 700 || document.querySelector('#app .miss')) return;
+    const b = document.querySelector('#app .step-nav [data-action="next"], #app [data-action="game-next"]');
+    if (b && !b.disabled) { ev.preventDefault(); b.click(); }
+    return;
+  }
+  const k = ev.key.toUpperCase();
+  const pos = '1234'.includes(k) ? '1234'.indexOf(k) : 'ABCD'.indexOf(k);
+  if (pos < 0 || k.length !== 1) return;
+  const groups = [...document.querySelectorAll('#app .opts')].filter((g) => g.querySelector('.opt:not([disabled])'));
+  const g = groups[groups.length - 1];
+  if (!g) return;
+  const opts = g.querySelectorAll('.opt');
+  if (opts[pos] && !opts[pos].disabled) { ev.preventDefault(); opts[pos].click(); }
+}));
+
+/* ---------------- keeping a screen current ---------------- */
+window.addEventListener('online', () => { if (!COURSE) return; paintSyncPill(); if (MODE === 'parent') parentFetch(); else scheduleSync(500); });
+window.addEventListener('offline', paintSyncPill);
+const quietPages = ['today', '', 'map', 'plan', 'me', 'games'];
+document.addEventListener('visibilitychange', () => {
+  if (!COURSE || (MODE === 'student' && !S)) return; // still starting up
+  if (document.visibilityState !== 'visible') { if (MODE === 'student' && syncMeta().dirtySince) syncNow(); return; }
+  if (MODE === 'parent') return parentFetch();
+  if (today() !== lastDay && quietPages.includes(currentPage()) && !RUN && !GAME) route(); // a new day while the laptop slept
+  pullAndMerge();
+});
+setInterval(() => {
+  if (!COURSE || MODE !== 'student' || !S || RUN || GAME) return;
+  if (today() !== lastDay && quietPages.includes(currentPage()) && document.getElementById('sheet').hidden) route();
+}, 5 * 60000);
+let resizeT = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeT);
+  resizeT = setTimeout(() => {
+    if (MODE === 'student' && S && currentPage() === 'map' && (window.innerWidth >= 760 ? 8 : 4) !== mapCols) renderMap();
+  }, 200);
+});
+
+/* ---------------- start ---------------- */
+function readHashKeys() {
+  const m = location.hash.match(/^#(join|parent)=([\w-]{6,})$/);
+  if (!m) return null;
+  localStorage.setItem(m[1] === 'join' ? LS.key : LS.parent, m[2]);
+  sessionStorage.setItem('briar-learn-linked', m[1]);
+  history.replaceState(null, '', location.pathname + (m[1] === 'join' ? '#/today' : '#/parent'));
+  return m[1];
+}
+async function boot() {
+  readHashKeys();
+  const joined = sessionStorage.getItem('briar-learn-linked');
+  sessionStorage.removeItem('briar-learn-linked');
+  COURSE = await loadJSON('course.json');
+  COURSE.lessons.forEach((l) => { META[l.id] = l; });
+  if (parentKey() && !studentKey()) MODE = 'parent';
+  if (MODE === 'parent') {
+    document.getElementById('brand-name').textContent = 'Learning · parent view';
+    document.getElementById('sync-pill').hidden = true;
+    document.getElementById('xp-pill').hidden = true;
+    renderParent();
+    await parentFetch();
+    clearInterval(parentTimer);
+    parentTimer = setInterval(() => parentFetch(), 5 * 60000);
+    return;
+  }
+  S = loadState();
+  applyLook();
+  if (S.updatedAt && !syncMeta().lastOk) setSyncMeta({ dirtySince: S.updatedAt });
+  window.addEventListener('hashchange', route);
+  route();
+  paintSyncPill();
+  if (joined === 'join') toast('This laptop is linked. Progress will be saved to the sheet.');
+  await pullAndMerge();
+}
+if ('serviceWorker' in navigator) {
+  hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) { hadController = true; return; }
+    if (MODE === 'parent' || (quietPages.includes(currentPage()) && !RUN && !GAME)) location.reload();
+    else updateWaiting = true;
+  });
+}
+boot().catch((e) => { report(e); app().innerHTML = `<div class="card"><h2>Could not start</h2><p class="small">${esc(e.message || e)}</p><p class="small muted">Check the internet connection and open the app again.</p></div>`; });
+
