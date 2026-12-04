@@ -3,9 +3,9 @@
    Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
 'use strict';
 
-const VERSION = 'c959b1c410';
+const VERSION = 'c194f17f54';
 const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
-  parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run' };
+  parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later' };
 const INTERVALS = [1, 3, 7, 14, 30, 60]; // days until a skill comes back, by box (1 to 6)
 const GOAL = 100;                          // XP a day for the daily goal
 const WARMUP = 4, PRACTICE_N = 8, BOSS_N = 10, BOSS_EVERY = 3;
@@ -16,6 +16,7 @@ let COURSE = null, S = null, MODE = 'student', RUN = null;
 const LESSONS = {};
 let META = {};
 let hadController = false, updateWaiting = false;
+let installEvt = null; // Chrome's or Edge's offer to install the app, kept for the Install button (see 90-boot.js)
 
 /* ---------------- small helpers ---------------- */
 const app = () => document.getElementById('app');
@@ -1518,7 +1519,21 @@ function renderToday() {
   const missed = [1, 2].map((k) => addDays(t, -k)).find((d) => firstDay && d > firstDay && dayState(d, S, info, t) === 'missed');
   const missedHint = missed ? `<div class="card quiet"><p class="small">No session on ${fmt(missed)}. If it was a day off (sport, a trip, feeling unwell), <button class="link small" data-action="day-off-past" data-d="${missed}">mark it as a day off</button> and it will not break your streak.</p></div>` : '';
   const game = `<div class="card quiet"><div class="row between"><span class="small">Two minutes spare? A times tables round earns XP.</span><a class="btn small soft" href="#/games">Play</a></div></div>`;
-  app().innerHTML = `${hello(`Kia ora, ${esc(S.profile.name || 'Briar')}`, dayLine(t, di))}${main}${boss}${labs}<div class="section">${streakCard()}</div>${missedHint}${goalLevelCard()}<div class="section">${game}</div>`;
+  app().innerHTML = `${hello(`Kia ora, ${esc(S.profile.name || 'Briar')}`, dayLine(t, di))}${main}${boss}${labs}<div class="section">${streakCard()}</div>${missedHint}${goalLevelCard()}<div class="section">${game}</div>
+    <div data-slot="install" data-where="today">${installCard('today')}</div>`;
+}
+
+// The Install button shows only once Chrome or Edge has offered to install the app, so never in a copy that is
+// already installed or in a browser that cannot install it. "Not now" hides it on Today for this laptop; Me keeps it.
+function installCard(where) {
+  if (!installEvt || MODE !== 'student') return '';
+  if (where === 'today') {
+    if (localStorage.getItem(LS.installLater)) return '';
+    return `<div class="card quiet"><h2>Put Learning on your laptop</h2><p class="small">Install it and it gets its own icon and window, so it opens in one click like your other apps.</p>
+      <div class="step-nav"><button class="btn small soft" data-action="install">Install</button><button class="btn small ghost" data-action="install-later">Not now</button></div></div>`;
+  }
+  return `<div class="card"><h2>Install the app</h2><p class="small muted">Gives Learning its own icon and window on this laptop, so it opens in one click.</p>
+    <div class="step-nav"><button class="btn small soft" data-action="install">Install</button></div></div>`;
 }
 
 /* ---------------- first open: pick a journey and an avatar ---------------- */
@@ -1772,6 +1787,7 @@ function renderMe() {
       <div class="toggle-row"><button type="button" class="${S.profile.readAloud ? '' : 'on'}" data-action="read-aloud" data-v="0">Off</button><button type="button" class="${S.profile.readAloud ? 'on' : ''}" data-action="read-aloud" data-v="1">On</button>
       ${S.profile.readAloud ? '<button type="button" data-action="say-test">Test it</button>' : ''}</div></div>
     <div class="card"><h2>Saving</h2><p class="small">${syncTxt}</p>${COURSE.api && studentKey() ? '<div class="step-nav"><button class="btn small soft" data-action="sync-now">Save now</button></div>' : ''}</div>
+    <div data-slot="install" data-where="me">${installCard('me')}</div>
     ${helpCard(S, false)}
     ${hist ? `<div class="card"><h2>Recently</h2><ul class="list">${hist}</ul></div>` : ''}
     ${offs.length ? `<div class="card quiet"><p class="small">Days off: ${offs.map((d) => fmtDM(d)).join(', ')}.</p></div>` : ''}`;
@@ -2204,6 +2220,8 @@ const ACTIONS = {
     if (!COURSE.api || !studentKey()) return toast('Saved on this laptop. The join link from Dad connects it to the progress sheet.');
     syncNow({ loud: true });
   },
+  install: () => installApp(),
+  'install-later': () => { localStorage.setItem(LS.installLater, today()); paintInstall(); toast('No problem. The Install button is in Me when you want it.'); },
   // parent view
   'parent-refresh': () => parentFetch(true),
 };
@@ -2315,6 +2333,35 @@ window.addEventListener('resize', () => {
   }, 200);
 });
 
+/* ---------------- an icon of its own on her laptop ---------------- */
+// Chrome and Edge offer to install the app, so it opens in its own window from the desktop or Start menu.
+// The offer arrives as an event: keep it and show an Install button (installCard in 40-pages.js) instead.
+window.addEventListener('beforeinstallprompt', (ev) => { ev.preventDefault(); installEvt = ev; paintInstall(); });
+window.addEventListener('appinstalled', () => {
+  installEvt = null; paintInstall(); keepStorage();
+  toast('Installed. Learning has its own icon on this laptop now.');
+});
+function paintInstall() {
+  document.querySelectorAll('[data-slot="install"]').forEach((el) => { el.innerHTML = installCard(el.dataset.where); });
+}
+async function installApp() {
+  const ev = installEvt;
+  if (!ev) return toast('This browser cannot install it. Chrome or Edge can.');
+  installEvt = null; // an offer works once; the browser sends a new one if she says not yet
+  paintInstall();
+  try {
+    await ev.prompt();
+    const c = await ev.userChoice;
+    if (c && c.outcome !== 'accepted') toast('No problem. You can install it another day.');
+  } catch (e) { /* the browser withdrew the offer */ }
+}
+// Asks Chrome or Edge to keep this laptop's saved progress and link even when the disk is nearly full.
+// Those browsers decide by themselves without asking anyone; other browsers would pop up a question, so they are left alone.
+function keepStorage() {
+  if (!('onbeforeinstallprompt' in window) || !navigator.storage || !navigator.storage.persist) return;
+  navigator.storage.persisted().then((p) => p || navigator.storage.persist()).catch(() => {});
+}
+
 /* ---------------- start ---------------- */
 function readHashKeys() {
   const m = location.hash.match(/^#(join|parent)=([\w-]{6,})$/);
@@ -2342,6 +2389,7 @@ async function boot() {
     return;
   }
   S = loadState();
+  keepStorage();
   applyLook();
   if (S.updatedAt && !syncMeta().lastOk) setSyncMeta({ dirtySince: S.updatedAt });
   window.addEventListener('hashchange', route);
