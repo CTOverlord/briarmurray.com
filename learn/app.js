@@ -3,7 +3,7 @@
    Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
 'use strict';
 
-const VERSION = '414990b639';
+const VERSION = '2d32f5fe01';
 const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
   parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later', gate: 'briar-learn-gate' };
 const INTERVALS = [1, 3, 7, 14, 30, 60]; // days until a skill comes back, by box (1 to 6)
@@ -412,14 +412,17 @@ function setGate(g) {
   try { if (GATE) localStorage.setItem(LS.gate, JSON.stringify(GATE)); else localStorage.removeItem(LS.gate); } catch (e) { /* storage can be full or blocked */ }
   if (typeof paintGate === 'function') paintGate();
 }
+// session: a real one today. nothing: the app found nothing she could do today ('auto' is that day's free streak
+// record, 'nothing' the same on a day outside the plan), so the daily goal alone is enough. A day off counts for nothing here.
 function gateEarned(d, st = S) {
-  let goal = false, session = false;
+  let goal = false, session = false, nothing = false;
   for (const x of st.log || []) {
     if (x.date !== d) continue;
     if (x.kind === 'goal') goal = true;
-    if (x.counts && x.kind !== 'auto') session = true; // 'auto' is the free streak day when nothing is written yet
+    if (x.counts && x.kind !== 'auto') session = true;
+    if (x.kind === 'auto' || x.kind === 'nothing') nothing = true;
   }
-  return { goal, session, both: goal && session };
+  return { goal, session, nothing, both: goal && (session || nothing) };
 }
 // null when the unlock is not set up; sheet is the sheet's own answer when its last one was for this day
 function gateDay(d, st = S, g = GATE) {
@@ -762,7 +765,9 @@ function todayPlan(st = S) {
     if (p2 !== null) return Object.assign(base, { kind: 'start', subject: s2, part: p2 });
     if (alt && alt.ready) { subj = s2; next = alt; }
   }
-  if (di.kind === 'holiday' || !(next && next.ready)) return Object.assign(base, { kind: 'practice', subject: subj, next, light: di.kind === 'holiday' });
+  // a holiday is practice, unless nothing is learnt yet to practise: then the next lesson, so there is always something to do
+  const learnt = COURSE.lessons.some((l) => l.ready && isLearnt(l.id, st));
+  if ((di.kind === 'holiday' && learnt) || !(next && next.ready)) return Object.assign(base, { kind: 'practice', subject: subj, next, light: di.kind === 'holiday' });
   return Object.assign(base, { kind: 'lesson', subject: subj, lesson: next.id });
 }
 function bossReady(st = S) {
@@ -1539,6 +1544,8 @@ function renderToday() {
       <p style="margin-top:6px">${why}</p><p class="small muted">${due ? `${plural(due, 'skill')} due for a review. ` : ''}About 8 minutes.</p>
       <div class="step-nav"><button class="btn full" data-action="start-today">Start practice</button></div>${dayOffBit}</div>`;
   } else {
+    // nothing she can do today: on a weekday the daily goal alone (times tables) opens YouTube and Roblox, so she is never locked out with nothing to do
+    if (!saved && isoWd(t) <= 5 && !logRec('nothing-' + t)) { S.log.push({ id: 'nothing-' + t, t: Date.now(), date: t, kind: 'nothing', xp: 0 }); save(); }
     main += `<div class="card"><h2>Your next lesson is on its way</h2><p class="small">It is still being written${plannedDay(t) ? ', so today counts for your streak anyway' : ''}. A times tables round in Games keeps your number facts sharp.</p>
       <div class="step-nav"><a class="btn soft" href="#/games">Games</a></div></div>`;
   }
@@ -1568,8 +1575,11 @@ function gateCard(where) {
   const e = d.e, x = xpOn(t);
   if (!e.both) {
     const item = (ok, txt) => `<li><span class="gate-tick${ok ? ' ok' : ''}" aria-label="${ok ? 'done' : 'not yet'}">${ok ? '✓' : ''}</span><span class="grow">${txt}</span></li>`;
+    const sess = e.nothing && !e.session ? item(true, 'No session needed today: nothing new is ready for you yet')
+      : item(e.session, 'Finished a session: a lesson, practice, starting point, boss round or kitchen lab');
     return `<div class="card gate"><h2>🔒 YouTube and Roblox</h2><p class="small">They unlock for the rest of today once you have:</p>
-      <ul class="list small gate-list">${item(e.session, 'Finished a session: a lesson, practice, starting point, boss round or kitchen lab')}${item(e.goal, `Reached your daily goal${e.goal ? '' : ` (${x} of ${GOAL} XP so far)`}`)}</ul></div>`;
+      <ul class="list small gate-list">${sess}${item(e.goal, `Reached your daily goal${e.goal ? '' : ` (${x} of ${GOAL} XP so far)`}`)}</ul>
+      ${dayOff(t) ? '<p class="small muted" style="margin-top:8px">A day off keeps your streak safe, but these still need both ticks.</p>' : ''}</div>`;
   }
   if (d.sheet && d.sheet.open) {
     const at = d.sheet.setAt ? Date.parse(d.sheet.setAt) : 0;
@@ -1884,18 +1894,23 @@ function parentGateCard(st, g) {
   if (!g || !g.on) return '';
   const t = today(), d = gateDay(t, st, g), e = d.e, sh = d.sheet;
   const when = (iso) => { const ts = Date.parse(iso); return isoDate(new Date(ts)) === t ? fmtTime(ts) : `${fmt(isoDate(new Date(ts)))} ${fmtTime(ts)}`; };
+  const waived = e.nothing && !e.session; // nothing was ready for her to do today, so the goal alone opens them
   let now;
   if (d.free) now = `<b>Open all day today</b> (${d.free === 'Weekend' ? 'the weekend' : esc(d.free)}).`;
-  else if (sh && sh.open) now = sh.earned ? `<b>Unlocked</b>${sh.setAt ? ` at ${when(sh.setAt)}` : ''}, after her session and daily goal.` : '<b>Still open from earlier.</b> The sheet locks them again at its next check, within 10 minutes.';
+  else if (sh && sh.open) now = sh.earned ? `<b>Unlocked</b>${sh.setAt ? ` at ${when(sh.setAt)}` : ''}, after ${waived ? 'her daily goal (nothing new was ready for her to do today, so no session was needed)' : 'her session and daily goal'}.` : '<b>Still open from earlier.</b> The sheet locks them again at its next check, within 10 minutes.';
   else if (e.both) now = '<b>Earned today.</b> The sheet is unlocking them now.';
+  else if (waived) now = `<b>Locked</b> until she reaches her daily goal. Nothing new was ready for her to do today, so no session is needed. So far today: ${xpOn(t, st)} of ${GOAL} XP.`;
   else now = `<b>Locked</b> until she finishes a session and reaches her daily goal. So far today: ${e.session ? 'a session done' : 'no session yet'}, ${xpOn(t, st)} of ${GOAL} XP.`;
+  if (!d.free && dayOff(t, st)) now += ' She marked today as a day off: that keeps her streak, but does not open them.';
+  const coming = Object.keys(g.freeDays || {}).filter((x) => x > t && isoWd(x) <= 5).sort().slice(0, 3)
+    .map((x) => `${fmt(x)} (${esc(g.freeDays[x])})`);
   const ids = g.services || Object.keys(GATE_NAMES), live = g.live && g.live.svc;
   const liveTxt = live ? ids.map((id) => `${GATE_NAMES[id] || id} ${live[id] ? 'blocked' : 'open'}`).join(', ') : '';
   const byHand = !!(live && sh && ids.some((id) => !!live[id] === !!sh.open));
   return `<div class="card section"><h2>YouTube and Roblox</h2><p class="small">${now}</p>
     ${liveTxt ? `<p class="small muted" style="margin-top:6px">NextDNS right now: ${liveTxt} (checked ${ago(Date.parse(g.live.at))}).${byHand ? ' That differs from what the sheet set, so it was changed by hand in NextDNS. It stays that way until midnight.' : ''}</p>` : ''}
     ${g.error ? `<p class="small" style="margin-top:6px"><span class="chip warn">Problem</span> Could not reach NextDNS at ${when(g.error.at)}: ${esc(g.error.msg)}. The sheet tries again every 10 minutes.</p>` : ''}
-    <details class="how"><summary>How it works</summary><p>Monday to Friday, YouTube and Roblox are blocked on her laptop from midnight until she finishes a session (a lesson, practice, starting point, boss round or kitchen lab) and reaches her daily goal of ${GOAL} XP. Then they open for the rest of the day. Weekends and public holidays are open all day. A change you make by hand in the NextDNS app or at my.nextdns.io (Parental Control) stays until midnight, except that earning the unlock still opens them.</p></details></div>`;
+    <details class="how"><summary>How it works</summary><p>Monday to Friday, YouTube and Roblox are blocked on her laptop from midnight until she finishes a session (a lesson, practice, starting point, boss round or kitchen lab) and reaches her daily goal of ${GOAL} XP. Then they open for the rest of the day. If nothing new is ready for her to do, the daily goal alone opens them (times tables get her there). Weekends and public holidays are open all day${coming.length ? `; the next weekday ones are ${coming.join(', ')}` : ''}. A day she marks off keeps her streak but does not open them. A change you make by hand in the NextDNS app or at my.nextdns.io (Parental Control) stays until midnight, except that earning the unlock still opens them.</p></details></div>`;
 }
 function loadedState(raw) {
   const b = blankState(), s = raw || {};
