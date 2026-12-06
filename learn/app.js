@@ -3,9 +3,9 @@
    Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
 'use strict';
 
-const VERSION = 'c194f17f54';
+const VERSION = '414990b639';
 const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
-  parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later' };
+  parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later', gate: 'briar-learn-gate' };
 const INTERVALS = [1, 3, 7, 14, 30, 60]; // days until a skill comes back, by box (1 to 6)
 const GOAL = 100;                          // XP a day for the daily goal
 const WARMUP = 4, PRACTICE_N = 8, BOSS_N = 10, BOSS_EVERY = 3;
@@ -17,6 +17,7 @@ const LESSONS = {};
 let META = {};
 let hadController = false, updateWaiting = false;
 let installEvt = null; // Chrome's or Edge's offer to install the app, kept for the Install button (see 90-boot.js)
+let GATE = null;       // the sheet's last word on YouTube and Roblox (see "YouTube and Roblox" below)
 
 /* ---------------- small helpers ---------------- */
 const app = () => document.getElementById('app');
@@ -365,6 +366,7 @@ async function syncNow(opts = {}) {
     const j = await api('POST', { k: studentKey(), state: S, summary: buildSummary(S) });
     if (!j.ok) throw new Error(j.error || 'not saved');
     syncFails = 0;
+    if ('gate' in j) setGate(j.gate);
     if (j.newer && j.state) {
       S = mergeStates(S, j.state); save(false); syncAgain = true;
     } else if (S.updatedAt === sentAt) {
@@ -389,6 +391,7 @@ async function pullAndMerge() {
   if (!COURSE || !S || !COURSE.api || !studentKey()) return;
   try {
     const j = await api('GET', { k: studentKey() });
+    if (j.ok && 'gate' in j) setGate(j.gate);
     if (j.ok && j.state) {
       const before = JSON.stringify(S);
       S = mergeStates(S, j.state);
@@ -397,6 +400,34 @@ async function pullAndMerge() {
   } catch (e) { /* offline is fine */ }
   syncNow();
 }
+
+/* ---------------- YouTube and Roblox ---------------- */
+// Her laptop looks web addresses up through a NextDNS filter, and the progress sheet switches its YouTube and Roblox
+// blocks (apps-script/Code.gs). Monday to Friday they stay blocked until the day has a real session and the daily goal;
+// weekends and the sheet's free days are open all day. The app only explains and shows progress: the sheet decides.
+const GATE_NAMES = { youtube: 'YouTube', roblox: 'Roblox' };
+function loadGate() { try { GATE = JSON.parse(localStorage.getItem(LS.gate)) || null; } catch (e) { GATE = null; } }
+function setGate(g) {
+  GATE = g && g.on ? Object.assign({}, g, { seen: Date.now() }) : null;
+  try { if (GATE) localStorage.setItem(LS.gate, JSON.stringify(GATE)); else localStorage.removeItem(LS.gate); } catch (e) { /* storage can be full or blocked */ }
+  if (typeof paintGate === 'function') paintGate();
+}
+function gateEarned(d, st = S) {
+  let goal = false, session = false;
+  for (const x of st.log || []) {
+    if (x.date !== d) continue;
+    if (x.kind === 'goal') goal = true;
+    if (x.counts && x.kind !== 'auto') session = true; // 'auto' is the free streak day when nothing is written yet
+  }
+  return { goal, session, both: goal && session };
+}
+// null when the unlock is not set up; sheet is the sheet's own answer when its last one was for this day
+function gateDay(d, st = S, g = GATE) {
+  if (!g || !g.on) return null;
+  const free = (g.freeDays || {})[d] || ((g.days || [1, 2, 3, 4, 5]).includes(isoWd(d)) ? '' : 'Weekend');
+  return { free, e: gateEarned(d, st), sheet: g.day === d ? g : null };
+}
+const gateWaiting = () => { const d = gateDay(today()); return !!(d && !d.free && d.e.both && !(d.sheet && d.sheet.open)); };
 
 /* ---------------- questions: drawing, checking, help after a miss ---------------- */
 
@@ -1112,6 +1143,7 @@ function renderDone() {
     ${newDay ? `<div class="card"><div class="streak-num">${flame(info.now)}<b>${info.now}</b><span>day streak${info.now > 1 && info.now === info.best ? ' · your best yet' : ''}</span></div>
       ${STREAK_MILESTONES[info.now] ? `<p class="small" style="margin-top:6px">${STREAK_MILESTONES[info.now]}</p>` : ''}</div>` : ''}
     <div class="card"><div class="goal">${goalRing(xpOn(today()))}<div><b>Today: ${xpOn(today())} of ${GOAL} XP</b><p class="small muted">${xpOn(today()) >= GOAL ? 'Daily goal reached.' : `${GOAL - xpOn(today())} more for the daily goal.`}</p></div></div></div>
+    <div data-slot="gate" data-where="done">${gateCard('done')}</div>
     ${extra}
     <div class="step-nav col"><a class="btn" href="#/today" data-action="home">Back to Today</a>
       ${r.kind !== 'boss' && bossReady() ? `<button class="btn soft" data-action="boss">${th.bossIcon} ${th.boss} is ready</button>` : ''}
@@ -1363,6 +1395,7 @@ function renderGameOver() {
       <div class="big-score">${g.firstRight} of ${ROUND}</div><p class="muted">right first time</p>
       <div class="xp" style="margin-top:6px">+${g.xp + (g.goal ? XP.goal : 0)} XP</div>
       ${g.timed ? `<p style="margin-top:6px">Time: <b>${mmss(g.secs)}</b>${g.newBest ? ' · a new personal best' : g.prevBest ? ` · your best is ${mmss(g.prevBest)}` : ' · your first timed round'}</p>` : ''}</div>
+    <div data-slot="gate" data-where="done">${gateCard('done')}</div>
     ${g.missed.length ? `<div class="card"><h2>Worth another look</h2><p>${g.missed.map((k) => `<b>${esc(factBy[k].q)} = ${factBy[k].a}</b>`).join(' · ')}</p>
       <p class="small muted" style="margin-top:6px">These come up more often until you have them.</p></div>` : '<div class="card"><p>Every fact right first time.</p></div>'}
     <div class="step-nav col"><button class="btn" data-action="game-start">Play again</button><a class="btn ghost" href="#/games" data-action="game-done">Back to games</a></div>`;
@@ -1519,8 +1552,34 @@ function renderToday() {
   const missed = [1, 2].map((k) => addDays(t, -k)).find((d) => firstDay && d > firstDay && dayState(d, S, info, t) === 'missed');
   const missedHint = missed ? `<div class="card quiet"><p class="small">No session on ${fmt(missed)}. If it was a day off (sport, a trip, feeling unwell), <button class="link small" data-action="day-off-past" data-d="${missed}">mark it as a day off</button> and it will not break your streak.</p></div>` : '';
   const game = `<div class="card quiet"><div class="row between"><span class="small">Two minutes spare? A times tables round earns XP.</span><a class="btn small soft" href="#/games">Play</a></div></div>`;
-  app().innerHTML = `${hello(`Kia ora, ${esc(S.profile.name || 'Briar')}`, dayLine(t, di))}${main}${boss}${labs}<div class="section">${streakCard()}</div>${missedHint}${goalLevelCard()}<div class="section">${game}</div>
+  app().innerHTML = `${hello(`Kia ora, ${esc(S.profile.name || 'Briar')}`, dayLine(t, di))}${main}<div data-slot="gate" data-where="today">${gateCard('today')}</div>${boss}${labs}<div class="section">${streakCard()}</div>${missedHint}${goalLevelCard()}<div class="section">${game}</div>
     <div data-slot="install" data-where="today">${installCard('today')}</div>`;
+}
+
+// YouTube and Roblox (the sheet switches them; see "YouTube and Roblox" in 00-core.js). On Today it always says
+// where things stand; on a Done screen only on a day that needs the goal.
+function gateCard(where) {
+  if (MODE !== 'student' || !S) return '';
+  const t = today(), d = gateDay(t);
+  if (!d) return '';
+  if (d.free) {
+    return where === 'today' ? `<div class="card quiet gate"><p class="small"><b>YouTube and Roblox are open all day today</b> (${d.free === 'Weekend' ? 'the weekend' : esc(d.free)}).</p></div>` : '';
+  }
+  const e = d.e, x = xpOn(t);
+  if (!e.both) {
+    const item = (ok, txt) => `<li><span class="gate-tick${ok ? ' ok' : ''}" aria-label="${ok ? 'done' : 'not yet'}">${ok ? '✓' : ''}</span><span class="grow">${txt}</span></li>`;
+    return `<div class="card gate"><h2>🔒 YouTube and Roblox</h2><p class="small">They unlock for the rest of today once you have:</p>
+      <ul class="list small gate-list">${item(e.session, 'Finished a session: a lesson, practice, starting point, boss round or kitchen lab')}${item(e.goal, `Reached your daily goal${e.goal ? '' : ` (${x} of ${GOAL} XP so far)`}`)}</ul></div>`;
+  }
+  if (d.sheet && d.sheet.open) {
+    const at = d.sheet.setAt ? Date.parse(d.sheet.setAt) : 0;
+    return `<div class="card gate open"><h2>🔓 YouTube and Roblox are unlocked</h2><p class="small">Open for the rest of today${at ? `, since ${fmtTime(at)}` : ''}. Nice work.</p></div>`;
+  }
+  const m = syncMeta(), saved = !!(m.lastOk && (!m.dirtySince || m.lastOk >= m.dirtySince));
+  const trouble = d.sheet && d.sheet.error && d.sheet.earned;
+  return `<div class="card gate wait"><h2>🔓 Unlocking YouTube and Roblox</h2><p class="small">${!saved ? 'Saving your goal to the sheet first. ' : ''}${trouble
+    ? 'The sheet could not reach the filter just now. It tries again every 10 minutes. If they are still locked in half an hour, tell Dad.'
+    : 'Give it a few minutes, then open YouTube or Roblox again.'}</p></div>`;
 }
 
 // The Install button shows only once Chrome or Edge has offered to install the app, so never in a copy that is
@@ -1817,7 +1876,26 @@ function renderParent() {
     <div class="card quiet small">${hasProgress(cached.state) ? `Last saved from Briar's laptop <b>${ago(synced)}</b>${synced ? ` (${fmt(isoDate(new Date(synced)))} ${fmtTime(synced)})` : ''}.` : "Connected, but nothing from Briar's laptop yet. Her progress shows here after her first session with the app linked."}
       ${stale ? `<br><span class="chip warn" style="margin-top:6px">Could not refresh since ${fmtTime(cached.fetchedAt)}</span>` : `<br><span class="muted">Checked ${ago(cached.fetchedAt)}. This page updates itself every few minutes.</span>`}
       <div class="row" style="margin-top:10px"><button class="btn small soft" data-action="parent-refresh">Refresh now</button></div></div>
+    ${parentGateCard(st, cached.gate)}
     ${hasProgress(cached.state) ? parentBody(st) : ''}`;
+}
+// YouTube and Roblox as the sheet last set them, and as NextDNS itself last reported them, so a hand change shows
+function parentGateCard(st, g) {
+  if (!g || !g.on) return '';
+  const t = today(), d = gateDay(t, st, g), e = d.e, sh = d.sheet;
+  const when = (iso) => { const ts = Date.parse(iso); return isoDate(new Date(ts)) === t ? fmtTime(ts) : `${fmt(isoDate(new Date(ts)))} ${fmtTime(ts)}`; };
+  let now;
+  if (d.free) now = `<b>Open all day today</b> (${d.free === 'Weekend' ? 'the weekend' : esc(d.free)}).`;
+  else if (sh && sh.open) now = sh.earned ? `<b>Unlocked</b>${sh.setAt ? ` at ${when(sh.setAt)}` : ''}, after her session and daily goal.` : '<b>Still open from earlier.</b> The sheet locks them again at its next check, within 10 minutes.';
+  else if (e.both) now = '<b>Earned today.</b> The sheet is unlocking them now.';
+  else now = `<b>Locked</b> until she finishes a session and reaches her daily goal. So far today: ${e.session ? 'a session done' : 'no session yet'}, ${xpOn(t, st)} of ${GOAL} XP.`;
+  const ids = g.services || Object.keys(GATE_NAMES), live = g.live && g.live.svc;
+  const liveTxt = live ? ids.map((id) => `${GATE_NAMES[id] || id} ${live[id] ? 'blocked' : 'open'}`).join(', ') : '';
+  const byHand = !!(live && sh && ids.some((id) => !!live[id] === !!sh.open));
+  return `<div class="card section"><h2>YouTube and Roblox</h2><p class="small">${now}</p>
+    ${liveTxt ? `<p class="small muted" style="margin-top:6px">NextDNS right now: ${liveTxt} (checked ${ago(Date.parse(g.live.at))}).${byHand ? ' That differs from what the sheet set, so it was changed by hand in NextDNS. It stays that way until midnight.' : ''}</p>` : ''}
+    ${g.error ? `<p class="small" style="margin-top:6px"><span class="chip warn">Problem</span> Could not reach NextDNS at ${when(g.error.at)}: ${esc(g.error.msg)}. The sheet tries again every 10 minutes.</p>` : ''}
+    <details class="how"><summary>How it works</summary><p>Monday to Friday, YouTube and Roblox are blocked on her laptop from midnight until she finishes a session (a lesson, practice, starting point, boss round or kitchen lab) and reaches her daily goal of ${GOAL} XP. Then they open for the rest of the day. Weekends and public holidays are open all day. A change you make by hand in the NextDNS app or at my.nextdns.io (Parental Control) stays until midnight, except that earning the unlock still opens them.</p></details></div>`;
 }
 function loadedState(raw) {
   const b = blankState(), s = raw || {};
@@ -1894,7 +1972,7 @@ async function parentFetch(loud, again) {
   try {
     const j = await api('GET', { k: parentKey() });
     if (!j.ok) throw new Error(j.error || 'not allowed');
-    parentData = { state: j.state, syncedAt: j.syncedAt, fetchedAt: Date.now() };
+    parentData = { state: j.state, syncedAt: j.syncedAt, gate: j.gate || null, fetchedAt: Date.now() };
     localStorage.setItem(LS.parentCache, JSON.stringify(parentData));
     if (loud) toast('Up to date.');
   } catch (e) {
@@ -2322,7 +2400,10 @@ document.addEventListener('visibilitychange', () => {
   pullAndMerge();
 });
 setInterval(() => {
-  if (!COURSE || MODE !== 'student' || !S || RUN || GAME) return;
+  if (!COURSE || MODE !== 'student' || !S) return;
+  // earned today but the sheet has not said "unlocked" yet: ask it again, so the card catches up by itself
+  if (gateWaiting() && !syncing) pullAndMerge();
+  if (RUN || GAME) return;
   if (today() !== lastDay && quietPages.includes(currentPage()) && document.getElementById('sheet').hidden) route();
 }, 5 * 60000);
 let resizeT = null;
@@ -2343,6 +2424,10 @@ window.addEventListener('appinstalled', () => {
 });
 function paintInstall() {
   document.querySelectorAll('[data-slot="install"]').forEach((el) => { el.innerHTML = installCard(el.dataset.where); });
+}
+// the YouTube and Roblox card repaints in place whenever the sheet answers (gateCard in 40-pages.js)
+function paintGate() {
+  document.querySelectorAll('[data-slot="gate"]').forEach((el) => { el.innerHTML = gateCard(el.dataset.where); });
 }
 async function installApp() {
   const ev = installEvt;
@@ -2389,6 +2474,7 @@ async function boot() {
     return;
   }
   S = loadState();
+  loadGate();
   keepStorage();
   applyLook();
   if (S.updatedAt && !syncMeta().lastOk) setSyncMeta({ dirtySince: S.updatedAt });

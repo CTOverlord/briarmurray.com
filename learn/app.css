@@ -402,3 +402,14 @@ figure.dg figcaption { color: var(--dim); font-size: .85rem; margin-top: 8px; te
 body.in-run .toast, body.parent .toast, body.onboard .toast { bottom: calc(20px + env(safe-area-inset-bottom)); }
 @media (min-width: 760px) { .toast { bottom: 28px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* YouTube and Roblox card (gateCard in 40-pages.js) */
+.gate.open { background: var(--ok-soft); border-color: transparent; }
+.gate.wait { background: var(--warn-soft); border-color: transparent; }
+.gate-list li { align-items: flex-start; }
+.gate-tick { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); display: inline-flex;
+  align-items: center; justify-content: center; font-size: 13px; font-weight: 800; line-height: 1; margin-top: 1px; }
+.gate-tick.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+/* cards that sit inside a repaintable slot (YouTube and Roblox, Install) keep the usual gaps */
+[data-slot] > .card { margin-top: 14px; }
+[data-slot] + .card, [data-slot] + .grid2 { margin-top: 14px; }
