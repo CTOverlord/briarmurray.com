@@ -3,7 +3,7 @@
    Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
 'use strict';
 
-const VERSION = '2d32f5fe01';
+const VERSION = '2975d16726';
 const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
   parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later', gate: 'briar-learn-gate' };
 const INTERVALS = [1, 3, 7, 14, 30, 60]; // days until a skill comes back, by box (1 to 6)
@@ -1565,8 +1565,18 @@ function renderToday() {
 
 // YouTube and Roblox (the sheet switches them; see "YouTube and Roblox" in 00-core.js). On Today it always says
 // where things stand; on a Done screen only on a day that needs the goal.
+// Not linked (a new login or Chrome profile, or its site data cleared): her work stays on this laptop and the sheet
+// never sees it, so say so plainly on the welcome screen and in place of the YouTube card (added 10 December 2026)
+function connectCard(where) {
+  if (MODE !== 'student' || !COURSE || !COURSE.api || studentKey()) return '';
+  return where === 'onboard'
+    ? `<div class="card gate"><h2>🔗 Connect this laptop first</h2><p class="small">Open the join link from Dad (it's in your email) on this laptop, and your journey, XP and lessons come straight back. Without it, what you do here stays on this laptop and can't unlock YouTube and Roblox.</p></div>`
+    : `<div class="card gate"><h2>🔗 Connect this laptop</h2><p class="small">What you do here is saved on this laptop only, so on weekdays it can't unlock YouTube and Roblox. Open the join link from Dad (it's in your email) once on this laptop, and everything you've done here carries over.</p></div>`;
+}
 function gateCard(where) {
   if (MODE !== 'student' || !S) return '';
+  const unlinked = connectCard(where);
+  if (unlinked) return unlinked;
   const t = today(), d = gateDay(t);
   if (!d) return '';
   if (d.free) {
@@ -1611,7 +1621,7 @@ function renderOnboard() {
   ONB = ONB || { step: 0, theme: '', avatar: '' };
   let h = '';
   if (ONB.step === 0) {
-    h = `${hello('Kia ora, Briar', 'This is your own learning app for maths and science: one short session a day, about 20 minutes.')}
+    h = `${hello('Kia ora, Briar', 'This is your own learning app for maths and science: one short session a day, about 20 minutes.')}${connectCard('onboard')}
       <div class="card"><h2>First, pick your journey</h2><p class="small muted">Your year of lessons is drawn as a journey on the map. You can change it any time in Me.</p>
       <div class="themes">${Object.entries(THEMES).map(([k, th]) => `<button type="button" class="theme-card${ONB.theme === k ? ' on' : ''}" data-action="onb-theme" data-t="${k}">
         <span class="big emo">${th.icon}</span><b>${th.name}</b><p class="small muted" style="margin-top:4px">${th.blurb}</p></button>`).join('')}</div>
