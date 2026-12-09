@@ -10,7 +10,8 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== self.location.origin) return; // progress sync goes straight to the network
+  // progress sync, and the laptop set-up files (keep-app.reg, status-card*), go straight to the network
+  if (req.method !== 'GET' || url.origin !== self.location.origin || /\/(keep-app\.reg|status-card[\w.-]*)$/.test(url.pathname)) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const key = url.pathname.endsWith('/') ? './' : req;

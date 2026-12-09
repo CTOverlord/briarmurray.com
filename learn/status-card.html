@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en-NZ">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Status card for Briar's desktop</title>
+<style>
+  body { font: 17px/1.55 "Segoe UI", system-ui, sans-serif; margin: 0; background: #111318; color: #eef1f5; }
+  main { max-width: 660px; margin: 0 auto; padding: 32px 20px 56px; }
+  h1 { font-size: 27px; margin: 0 0 12px; }
+  h2 { font-size: 20px; margin: 28px 0 8px; }
+  .cards { display: flex; gap: 12px; margin: 18px 0; flex-wrap: wrap; }
+  .card { flex: 1 1 260px; border-radius: 12px; padding: 14px 16px; color: #fff; }
+  .red { background: #c62828; }
+  .green { background: #2e7d32; }
+  .card b { display: block; font-size: 18px; }
+  ol { padding-left: 22px; }
+  li { margin: 7px 0; }
+  a.button { display: inline-block; background: #1f78d1; color: #fff; text-decoration: none; padding: 14px 24px; border-radius: 10px; font-weight: 600; font-size: 18px; margin: 6px 0; }
+  .small { font-size: 14px; color: #aab2bd; }
+  .small a { color: #9cc7f5; }
+</style>
+</head>
+<body>
+<main>
+<h1>Status card for Briar's desktop</h1>
+<p>This puts a card on her desktop background that says whether YouTube and Roblox are locked or open. It keeps itself up to date and starts by itself when she signs in. While the lock is shut, it also opens Briar's Learning for her when she signs in.</p>
+<div class="cards">
+  <div class="card red"><b>YouTube and Roblox are locked</b>Finish a session in Briar's Learning and reach 100 XP today to open them.</div>
+  <div class="card green"><b>Done for today</b>YouTube and Roblox are open for the rest of today. Nice work.</div>
+</div>
+<p>It doesn't change the lock, Chrome, her progress or her files, and it needs no passwords. Her own background stays behind the card.</p>
+<h2>Set it up on her laptop, signed in as Briar</h2>
+<ol>
+  <li>Click <b>Download the status card</b> below. If Chrome says the file could be harmful, choose <b>Keep</b>.</li>
+  <li>Open the file from Chrome's downloads, at the top right.</li>
+  <li>If Windows asks whether to run it, choose <b>Run</b>. If a blue box says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>.</li>
+  <li>A black window says <b>Done</b>. Press any key to close it. The card appears within a minute.</li>
+</ol>
+<p><a class="button" href="status-card.cmd" download="Briars-status-card.cmd">Download the status card</a></p>
+<p class="small">To take it off again, open <a href="status-card-remove.cmd" download="Remove-Briars-status-card.cmd">the remover</a> the same way. Her own background comes back.</p>
+</main>
+</body>
+</html>
