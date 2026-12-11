@@ -78,7 +78,9 @@ exit /b 1
 // knows C# 5: no $"" strings, no ?. or nameof, no => members. tools/build.py writes in the goal and the free days.
 //
 // Every two minutes it asks her NextDNS profile, as the device "StatusCard", whether www.youtube.com and www.roblox.com
-// are blocked, and draws a card saying so in the top right of her own desktop background. When she signs in, or opens
+// are blocked, and when they are, whether www.example.com is too (the full lock from 11 December 2026 blocks every site
+// but Briar's Learning; the older lock only YouTube and Roblox). It draws a card saying so in the top right of her own
+// desktop background. When she signs in, or opens
 // the laptop after half an hour or more asleep, and the lock is shut, it also opens Briar's Learning. It never changes
 // the lock, Chrome, her progress or her files.
 //   BriarsStatusCard.exe              run (started at every sign-in from HKCU\...\CurrentVersion\Run)
@@ -104,8 +106,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Briar's Learning status card")]
 [assembly: AssemblyProduct("Briar's Learning status card")]
-[assembly: AssemblyDescription("Shows on the desktop background whether YouTube and Roblox are locked or open")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyDescription("Shows on the desktop background whether her laptop's internet is locked or open")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 static class StatusCard
 {
@@ -129,6 +131,8 @@ static class StatusCard
     };
 
     enum Lock { Unknown, Locked, Open }
+    // true when the lock shuts every site but Briar's Learning (the full lock); false when only YouTube and Roblox
+    static bool FullLock = true;
 
     sealed class Card
     {
@@ -202,7 +206,7 @@ static class StatusCard
             DateTime t = DateTime.Now;
             if (now != Lock.Unknown)
             {
-                if (now != lastState) Log("YouTube and Roblox: " + (now == Lock.Locked ? "locked" : "open"));
+                if (now != lastState) Log("the lock: " + (now == Lock.Locked ? (FullLock ? "locked (every site but the app)" : "locked (YouTube and Roblox)") : "open"));
                 lastState = now; lastGood = t;
                 Set("LastState", now.ToString()); Set("LastGood", t.ToString("o", CultureInfo.InvariantCulture)); SaveSettings();
             }
@@ -258,15 +262,18 @@ static class StatusCard
     static Card StateCard(Lock l, DateTime checkedAt, DateTime today)
     {
         string small = "Checked " + Stamp(checkedAt);
+        if (l == Lock.Locked && FullLock)
+            return new Card("locked", Red, IconLocked, "The internet is locked",
+                "Finish a session in Briar's Learning and reach " + Goal + " XP today to open it.", small);
         if (l == Lock.Locked)
             return new Card("locked", Red, IconLocked, "YouTube and Roblox are locked",
                 "Finish a session in Briar's Learning and reach " + Goal + " XP today to open them.", small);
         string free = FreeReason(today);
         if (free == "Weekend")
-            return new Card("weekend", Green, IconOpen, "It's the weekend", "YouTube and Roblox are open all day.", small);
+            return new Card("weekend", Green, IconOpen, "It's the weekend", "Everything is open all day.", small);
         if (free != null)
-            return new Card("holiday", Green, IconOpen, free, "YouTube and Roblox are open all day.", small);
-        return new Card("done", Green, IconOpen, "Done for today", "YouTube and Roblox are open for the rest of today. Nice work.", small);
+            return new Card("holiday", Green, IconOpen, free, "Everything is open all day.", small);
+        return new Card("done", Green, IconOpen, "Done for today", "Everything is open for the rest of today. Nice work.", small);
     }
 
     static string FreeReason(DateTime d)
@@ -289,8 +296,18 @@ static class StatusCard
     static Lock CheckLock(string doh)
     {
         Lock a = CheckName(doh, "www.youtube.com");
-        if (a != Lock.Open) return a;   // locked, or no answer
-        return CheckName(doh, "www.roblox.com");
+        if (a == Lock.Locked)
+        {
+            // the full lock blocks every site off the allowlist, example.com included (a name Dad has no reason to allowlist,
+            // unlike Google); YouTube and Roblox only leaves it open. No answer: keep the last word.
+            Lock g = CheckName(doh, "www.example.com");
+            if (g != Lock.Unknown) FullLock = g == Lock.Locked;
+            return a;
+        }
+        if (a != Lock.Open) return a;   // no answer
+        Lock r = CheckName(doh, "www.roblox.com");
+        if (r == Lock.Locked) FullLock = false;   // YouTube open but Roblox blocked: not the full lock
+        return r;
     }
 
     static Lock CheckName(string doh, string name)
@@ -746,6 +763,9 @@ static class StatusCard
         DateTime t = DateTime.Now;
         List<KeyValuePair<string, Card>> cards = new List<KeyValuePair<string, Card>>();
         cards.Add(new KeyValuePair<string, Card>("locked", StateCard(Lock.Locked, t, new DateTime(2026, 12, 10))));
+        FullLock = false;
+        cards.Add(new KeyValuePair<string, Card>("locked-youtube", StateCard(Lock.Locked, t, new DateTime(2026, 12, 10))));
+        FullLock = true;
         cards.Add(new KeyValuePair<string, Card>("done", StateCard(Lock.Open, t, new DateTime(2026, 12, 10))));
         cards.Add(new KeyValuePair<string, Card>("weekend", StateCard(Lock.Open, t, new DateTime(2026, 12, 12))));
         cards.Add(new KeyValuePair<string, Card>("holiday", StateCard(Lock.Open, t, new DateTime(2027, 2, 8))));

@@ -3,9 +3,10 @@
    Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
 'use strict';
 
-const VERSION = '2975d16726';
+const VERSION = '41fde132eb';
 const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
-  parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later', gate: 'briar-learn-gate' };
+  parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later', gate: 'briar-learn-gate',
+  rewards: 'briar-learn-rewards' };
 const INTERVALS = [1, 3, 7, 14, 30, 60]; // days until a skill comes back, by box (1 to 6)
 const GOAL = 100;                          // XP a day for the daily goal
 const WARMUP = 4, PRACTICE_N = 8, BOSS_N = 10, BOSS_EVERY = 3;
@@ -13,11 +14,13 @@ const XP = { right: 10, second: 5, lesson: 20, lab: 50, teach: 20, dad: 20, boss
   twin: 5, own: 5, goal: 20, practice: 20 };
 
 let COURSE = null, S = null, MODE = 'student', RUN = null;
+let ARC = null; // a Comet Patrol game on screen, its game-over screen included (35-arcade.js)
 const LESSONS = {};
 let META = {};
 let hadController = false, updateWaiting = false;
 let installEvt = null; // Chrome's or Edge's offer to install the app, kept for the Install button (see 90-boot.js)
-let GATE = null;       // the sheet's last word on YouTube and Roblox (see "YouTube and Roblox" below)
+let GATE = null;       // the sheet's last word on the lock on her laptop (see "The lock on her laptop" below)
+let REWARDS = [];      // Dad's real rewards, as the sheet last sent them (see "Dad's real rewards" below)
 
 /* ---------------- small helpers ---------------- */
 const app = () => document.getElementById('app');
@@ -99,6 +102,7 @@ function blankState() {
     facts: {},    // times-table fact -> { n, r, row, t }
     labs: {},     // lesson id -> { predict, results, after, conclusion, done, t }
     best: {},     // fluency personal bests -> { secs, t }
+    arcade: {},   // Comet Patrol (35-arcade.js): best score, games played, chosen ship and laser, sound, question level
     log: [],      // everything she does that earns XP: { id, t, date, kind, xp, counts, ... }
     misses: [], followups: [], flags: [] };
 }
@@ -363,10 +367,11 @@ async function syncNow(opts = {}) {
   const sentAt = S.updatedAt;
   setSyncMeta({ lastTry: Date.now(), dirtySince: syncMeta().dirtySince || S.updatedAt });
   try {
-    const j = await api('POST', { k: studentKey(), state: S, summary: buildSummary(S) });
+    const j = await api('POST', { k: studentKey(), state: S, summary: buildSummary(S), tz: localTz() });
     if (!j.ok) throw new Error(j.error || 'not saved');
     syncFails = 0;
     if ('gate' in j) setGate(j.gate);
+    if (Array.isArray(j.rewards)) setRewards(j.rewards);
     if (j.newer && j.state) {
       S = mergeStates(S, j.state); save(false); syncAgain = true;
     } else if (S.updatedAt === sentAt) {
@@ -392,6 +397,7 @@ async function pullAndMerge() {
   try {
     const j = await api('GET', { k: studentKey() });
     if (j.ok && 'gate' in j) setGate(j.gate);
+    if (j.ok && Array.isArray(j.rewards)) setRewards(j.rewards);
     if (j.ok && j.state) {
       const before = JSON.stringify(S);
       S = mergeStates(S, j.state);
@@ -401,11 +407,16 @@ async function pullAndMerge() {
   syncNow();
 }
 
-/* ---------------- YouTube and Roblox ---------------- */
-// Her laptop looks web addresses up through a NextDNS filter, and the progress sheet switches its YouTube and Roblox
-// blocks (apps-script/Code.gs). Monday to Friday they stay blocked until the day has a real session and the daily goal;
-// weekends and the sheet's free days are open all day. The app only explains and shows progress: the sheet decides.
+/* ---------------- The lock on her laptop ---------------- */
+// Her laptop looks web addresses up through a NextDNS filter, and the progress sheet switches it (apps-script/Code.gs).
+// Monday to Friday it stays locked until the day has a real session and the daily goal; weekends and the sheet's free
+// days are open all day, and Dad can open it for a day from the parent view. The full lock (from 11 December 2026) shuts
+// everything but this app; the older one shut YouTube and Roblox only. The app only explains: the sheet decides.
 const GATE_NAMES = { youtube: 'YouTube', roblox: 'Roblox' };
+// the full lock unless the sheet says YouTube and Roblox only (the sheet's answers before 11 December 2026 had no mode)
+const lockFull = (g = GATE) => (g ? g.mode === 'full' : true);
+// the laptop's time zone, sent with each save so the sheet's day is her day (Pacific/Auckland at home)
+const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } };
 function loadGate() { try { GATE = JSON.parse(localStorage.getItem(LS.gate)) || null; } catch (e) { GATE = null; } }
 function setGate(g) {
   GATE = g && g.on ? Object.assign({}, g, { seen: Date.now() }) : null;
@@ -431,6 +442,26 @@ function gateDay(d, st = S, g = GATE) {
   return { free, e: gateEarned(d, st), sheet: g.day === d ? g : null };
 }
 const gateWaiting = () => { const d = gateDay(today()); return !!(d && !d.free && d.e.both && !(d.sheet && d.sheet.open)); };
+
+/* ---------------- Dad's real rewards ---------------- */
+// A short list Dad keeps in the parent view (the sheet stores it): something real at a level, such as a movie night pick
+// at level 8. Today shows the next one, the Done screen cheers when she reaches one, and Me lists them all.
+function loadRewards() { try { REWARDS = JSON.parse(localStorage.getItem(LS.rewards)) || []; } catch (e) { REWARDS = []; } }
+function setRewards(list) {
+  REWARDS = Array.isArray(list) ? list : [];
+  try { localStorage.setItem(LS.rewards, JSON.stringify(REWARDS)); } catch (e) { /* storage can be full or blocked */ }
+  if (typeof paintRewards === 'function') paintRewards();
+}
+const rewardsSorted = (list = REWARDS) => (list || []).slice().sort((a, b) => a.level - b.level);
+// XP at the start of a level (levelOf in reverse): level 2 at 100, 3 at 250, 4 at 450, 5 at 700
+const levelStart = (L) => 100 * (L - 1) + 25 * (L - 1) * (L - 2);
+// the day her XP first reached a level, from her log; null when it has not yet
+function levelReachedOn(L, st = S) {
+  const need = levelStart(L);
+  let tot = 0;
+  for (const x of (st.log || []).slice().sort((a, b) => (a.t || 0) - (b.t || 0))) { tot += x.xp || 0; if (tot >= need) return x.date; }
+  return null;
+}
 
 /* ---------------- questions: drawing, checking, help after a miss ---------------- */
 
@@ -540,6 +571,13 @@ function speakable(el) {
     .replace(/²/g, ' squared ').replace(/³/g, ' cubed ').replace(/√/g, ' the square root of ')
     .replace(/°C/g, ' degrees ').replace(/\s+/g, ' ').trim();
 }
+// a voice that lives on the laptop first: Chrome's Google voices come over the internet, which the lock shuts until
+// the day's session is done (11 December 2026). New Zealand English, then Australian, then British, then any English.
+function pickVoice() {
+  const vs = speechSynthesis.getVoices(), local = vs.filter((v) => v.localService);
+  const find = (list) => list.find((v) => /en-NZ/i.test(v.lang)) || list.find((v) => /en-AU/i.test(v.lang)) || list.find((v) => /en-GB/i.test(v.lang)) || list.find((v) => /^en/i.test(v.lang));
+  return find(local) || find(vs) || null;
+}
 let speakingBtn = null;
 function speak(btn) {
   if (!('speechSynthesis' in window)) return toast('This browser cannot read aloud.');
@@ -549,8 +587,7 @@ function speak(btn) {
   if (was) return;
   const target = btn.closest('[data-say]') || btn.parentElement;
   const u = new SpeechSynthesisUtterance(speakable(target));
-  const vs = speechSynthesis.getVoices();
-  u.voice = vs.find((v) => /en-NZ/i.test(v.lang)) || vs.find((v) => /en-AU/i.test(v.lang)) || vs.find((v) => /en-GB/i.test(v.lang)) || vs.find((v) => /^en/i.test(v.lang)) || null;
+  u.voice = pickVoice();
   u.rate = 0.95;
   u.onend = () => { if (speakingBtn === btn) { btn.classList.remove('on'); btn.textContent = '🔊 Read to me'; speakingBtn = null; } };
   btn.classList.add('on'); btn.textContent = '■ Stop'; speakingBtn = btn;
@@ -1109,6 +1146,7 @@ function renderDone() {
   const r = RUN, f = r.finished, th = theme();
   const lv = levelOf(xpTotal()), up = lv.level > f.before.level;
   const unlocks = up ? UNLOCKS.filter((u) => u.level > f.before.level && u.level <= lv.level) : [];
+  const gifts = up ? rewardsSorted().filter((g) => g.level > f.before.level && g.level <= lv.level) : []; // Dad's real rewards
   const info = streakInfo(), newDay = info.today && !f.before.streak.today;
   let title = 'Done', lead = '';
   if (r.kind === 'lesson') { title = 'Lesson done'; lead = esc(r.title); }
@@ -1144,7 +1182,8 @@ function renderDone() {
       <div class="xp" style="margin-top:6px">+${r.xp + (f.goal ? XP.goal : 0)} XP</div>
       <ul class="list small" style="max-width:320px;margin:8px auto 0;text-align:left">${xpList}${f.goal ? `<li><span class="grow">Daily goal reached</span><b>+${XP.goal}</b></li>` : ''}</ul></div>
     ${up ? `<div class="card" style="text-align:center"><div class="step-label">Level up</div><div class="level-num">Level ${lv.level}</div>
-      ${unlocks.length ? `<div class="unlock">Unlocked: ${unlocks.map((u) => (u.kind === 'avatar' ? `<span class="emo">${u.id}</span> ${esc(u.name)}` : esc(u.name))).join(', ')}. Find ${unlocks.length === 1 ? 'it' : 'them'} in Me.</div>` : ''}</div>` : ''}
+      ${unlocks.length ? `<div class="unlock">Unlocked: ${unlocks.map((u) => (u.kind === 'avatar' ? `<span class="emo">${u.id}</span> ${esc(u.name)}` : esc(u.name))).join(', ')}. Find ${unlocks.length === 1 ? 'it' : 'them'} in Me.</div>` : ''}
+      ${gifts.length ? `<div class="unlock">🎁 A reward from Dad: <b>${gifts.map((g) => esc(g.what)).join(', ')}</b>. Tell Dad!</div>` : ''}</div>` : ''}
     ${newDay ? `<div class="card"><div class="streak-num">${flame(info.now)}<b>${info.now}</b><span>day streak${info.now > 1 && info.now === info.best ? ' · your best yet' : ''}</span></div>
       ${STREAK_MILESTONES[info.now] ? `<p class="small" style="margin-top:6px">${STREAK_MILESTONES[info.now]}</p>` : ''}</div>` : ''}
     <div class="card"><div class="goal">${goalRing(xpOn(today()))}<div><b>Today: ${xpOn(today())} of ${GOAL} XP</b><p class="small muted">${xpOn(today()) >= GOAL ? 'Daily goal reached.' : `${GOAL - xpOn(today())} more for the daily goal.`}</p></div></div></div>
@@ -1559,19 +1598,23 @@ function renderToday() {
   const missed = [1, 2].map((k) => addDays(t, -k)).find((d) => firstDay && d > firstDay && dayState(d, S, info, t) === 'missed');
   const missedHint = missed ? `<div class="card quiet"><p class="small">No session on ${fmt(missed)}. If it was a day off (sport, a trip, feeling unwell), <button class="link small" data-action="day-off-past" data-d="${missed}">mark it as a day off</button> and it will not break your streak.</p></div>` : '';
   const game = `<div class="card quiet"><div class="row between"><span class="small">Two minutes spare? A times tables round earns XP.</span><a class="btn small soft" href="#/games">Play</a></div></div>`;
-  app().innerHTML = `${hello(`Kia ora, ${esc(S.profile.name || 'Briar')}`, dayLine(t, di))}${main}<div data-slot="gate" data-where="today">${gateCard('today')}</div>${boss}${labs}<div class="section">${streakCard()}</div>${missedHint}${goalLevelCard()}<div class="section">${game}</div>
+  app().innerHTML = `${hello(`Kia ora, ${esc(S.profile.name || 'Briar')}`, dayLine(t, di))}${main}<div data-slot="gate" data-where="today">${gateCard('today')}</div>${boss}${labs}<div class="section">${streakCard()}</div>${missedHint}${goalLevelCard()}<div data-slot="reward">${rewardCard()}</div><div class="section">${game}</div>
     <div data-slot="install" data-where="today">${installCard('today')}</div>`;
 }
 
-// YouTube and Roblox (the sheet switches them; see "YouTube and Roblox" in 00-core.js). On Today it always says
-// where things stand; on a Done screen only on a day that needs the goal.
+// The lock on her laptop (the sheet switches it; see "The lock on her laptop" in 00-core.js). On Today it always says
+// where things stand; on a Done screen only on a day that needs the goal. Most of the words depend on how much it shuts:
+// everything but this app (the full lock, from 11 December 2026) or YouTube and Roblox only.
 // Not linked (a new login or Chrome profile, or its site data cleared): her work stays on this laptop and the sheet
-// never sees it, so say so plainly on the welcome screen and in place of the YouTube card (added 10 December 2026)
+// never sees it, so say so plainly on the welcome screen and in place of the lock card (added 10 December 2026)
 function connectCard(where) {
   if (MODE !== 'student' || !COURSE || !COURSE.api || studentKey()) return '';
+  const full = lockFull(), what = full ? 'the internet' : 'YouTube and Roblox';
+  // under the full lock her email is shut too, and the join link lives there (11 December 2026)
+  const mail = full ? ' If your email won\'t open because the internet is locked, ask Dad to open it for today from his parent page.' : '';
   return where === 'onboard'
-    ? `<div class="card gate"><h2>🔗 Connect this laptop first</h2><p class="small">Open the join link from Dad (it's in your email) on this laptop, and your journey, XP and lessons come straight back. Without it, what you do here stays on this laptop and can't unlock YouTube and Roblox.</p></div>`
-    : `<div class="card gate"><h2>🔗 Connect this laptop</h2><p class="small">What you do here is saved on this laptop only, so on weekdays it can't unlock YouTube and Roblox. Open the join link from Dad (it's in your email) once on this laptop, and everything you've done here carries over.</p></div>`;
+    ? `<div class="card gate"><h2>🔗 Connect this laptop first</h2><p class="small">Open the join link from Dad (it's in your email) on this laptop, and your journey, XP and lessons come straight back. Without it, what you do here stays on this laptop and can't unlock ${what}.${mail}</p></div>`
+    : `<div class="card gate"><h2>🔗 Connect this laptop</h2><p class="small">What you do here is saved on this laptop only, so on weekdays it can't unlock ${what}. Open the join link from Dad (it's in your email) once on this laptop, and everything you've done here carries over.${mail}</p></div>`;
 }
 function gateCard(where) {
   if (MODE !== 'student' || !S) return '';
@@ -1579,27 +1622,48 @@ function gateCard(where) {
   if (unlinked) return unlinked;
   const t = today(), d = gateDay(t);
   if (!d) return '';
+  const full = lockFull(), sh = d.sheet;
   if (d.free) {
-    return where === 'today' ? `<div class="card quiet gate"><p class="small"><b>YouTube and Roblox are open all day today</b> (${d.free === 'Weekend' ? 'the weekend' : esc(d.free)}).</p></div>` : '';
+    return where === 'today' ? `<div class="card quiet gate"><p class="small"><b>${full ? 'Everything is' : 'YouTube and Roblox are'} open all day today</b> (${d.free === 'Weekend' ? 'the weekend' : esc(d.free)}).</p></div>` : '';
   }
   const e = d.e, x = xpOn(t);
+  if (!e.both && sh && sh.open && sh.setWhy === 'dad') {
+    const at = sh.setAt ? Date.parse(sh.setAt) : 0;
+    return `<div class="card gate open"><h2>🔓 Dad opened ${full ? 'everything' : 'YouTube and Roblox'} today</h2><p class="small">Open for the rest of today${at ? `, since ${fmtTime(at)}` : ''}. Your lessons still count for your streak and XP.</p></div>`;
+  }
   if (!e.both) {
     const item = (ok, txt) => `<li><span class="gate-tick${ok ? ' ok' : ''}" aria-label="${ok ? 'done' : 'not yet'}">${ok ? '✓' : ''}</span><span class="grow">${txt}</span></li>`;
     const sess = e.nothing && !e.session ? item(true, 'No session needed today: nothing new is ready for you yet')
       : item(e.session, 'Finished a session: a lesson, practice, starting point, boss round or kitchen lab');
-    return `<div class="card gate"><h2>🔒 YouTube and Roblox</h2><p class="small">They unlock for the rest of today once you have:</p>
+    return `<div class="card gate"><h2>🔒 ${full ? 'The internet is locked' : 'YouTube and Roblox'}</h2><p class="small">${full ? "Everything except Briar's Learning opens for the rest of today once you have:" : 'They unlock for the rest of today once you have:'}</p>
       <ul class="list small gate-list">${sess}${item(e.goal, `Reached your daily goal${e.goal ? '' : ` (${x} of ${GOAL} XP so far)`}`)}</ul>
-      ${dayOff(t) ? '<p class="small muted" style="margin-top:8px">A day off keeps your streak safe, but these still need both ticks.</p>' : ''}</div>`;
+      ${dayOff(t) ? `<p class="small muted" style="margin-top:8px">A day off keeps your streak safe, but ${full ? 'the internet still needs' : 'these still need'} both ticks.</p>` : ''}</div>`;
   }
-  if (d.sheet && d.sheet.open) {
-    const at = d.sheet.setAt ? Date.parse(d.sheet.setAt) : 0;
-    return `<div class="card gate open"><h2>🔓 YouTube and Roblox are unlocked</h2><p class="small">Open for the rest of today${at ? `, since ${fmtTime(at)}` : ''}. Nice work.</p></div>`;
+  if (sh && sh.open) {
+    const at = sh.setAt ? Date.parse(sh.setAt) : 0;
+    return `<div class="card gate open"><h2>🔓 ${full ? 'Everything is open' : 'YouTube and Roblox are unlocked'}</h2><p class="small">Open for the rest of today${at ? `, since ${fmtTime(at)}` : ''}. Nice work.</p></div>`;
   }
   const m = syncMeta(), saved = !!(m.lastOk && (!m.dirtySince || m.lastOk >= m.dirtySince));
-  const trouble = d.sheet && d.sheet.error && d.sheet.earned;
-  return `<div class="card gate wait"><h2>🔓 Unlocking YouTube and Roblox</h2><p class="small">${!saved ? 'Saving your goal to the sheet first. ' : ''}${trouble
-    ? 'The sheet could not reach the filter just now. It tries again every 10 minutes. If they are still locked in half an hour, tell Dad.'
-    : 'Give it a few minutes, then open YouTube or Roblox again.'}</p></div>`;
+  const trouble = sh && sh.error && sh.earned;
+  return `<div class="card gate wait"><h2>🔓 ${full ? 'Opening everything' : 'Unlocking YouTube and Roblox'}</h2><p class="small">${!saved ? 'Saving your goal to the sheet first. ' : ''}${trouble
+    ? `The sheet could not reach the filter just now. It tries again every 10 minutes. If ${full ? 'websites are' : 'they are'} still locked in half an hour, tell Dad.`
+    : `Give it a few minutes, then try ${full ? 'again' : 'YouTube or Roblox again'}.`}</p></div>`;
+}
+
+// Me: every reward Dad has set, and where she stands with each (repaints when the sheet sends the list)
+function meRewardsCard() {
+  if (!S || !REWARDS.length) return '';
+  const tot = xpTotal(), lv = levelOf(tot).level;
+  return `<div class="card"><h2>🎁 Rewards from Dad</h2><p class="small muted">Real ones. Reach the level, then tell Dad.</p><ul class="list">${rewardsSorted().map((r) => `<li><span class="when">Level ${r.level}</span><span class="grow small">${esc(r.what)}</span><span class="small">${r.given ? '✓ had it' : r.level <= lv ? '<b>earned: tell Dad</b>' : `${(levelStart(r.level) - tot).toLocaleString('en-NZ')} XP to go`}</span></li>`).join('')}</ul></div>`;
+}
+// Dad's next real reward, and any she has reached that he has not given yet (repaints when the sheet sends the list)
+function rewardCard() {
+  if (MODE !== 'student' || !S || !REWARDS.length) return '';
+  const tot = xpTotal(), lv = levelOf(tot).level, list = rewardsSorted();
+  const due = list.filter((r) => r.level <= lv && !r.given), next = list.find((r) => r.level > lv);
+  if (!due.length && !next) return '';
+  return `<div class="card reward-card">${due.length ? `<p><b>🎁 You've earned ${due.length === 1 ? 'a reward' : 'rewards'} from Dad:</b> ${due.map((r) => esc(r.what)).join(', ')}. Tell Dad!</p>` : ''}
+    ${next ? `<p class="small"${due.length ? ' style="margin-top:6px"' : ''}><b>🎁 Next from Dad:</b> ${esc(next.what)} at level ${next.level}. ${(levelStart(next.level) - tot).toLocaleString('en-NZ')} XP to go.</p>` : ''}</div>`;
 }
 
 // The Install button shows only once Chrome or Edge has offered to install the app, so never in a copy that is
@@ -1849,9 +1913,9 @@ function renderMe() {
   const syncTxt = !COURSE.api ? 'Your progress is saved on this laptop. The progress sheet is not connected yet.'
     : !studentKey() ? 'Your progress is saved on this laptop only. Open the join link from Dad once to connect it.'
     : m.lastOk ? `Saved to the progress sheet ${ago(m.lastOk)}.${m.dirtySince && m.dirtySince > m.lastOk ? ' Newer changes are waiting to be saved.' : ''}` : 'Not saved to the sheet yet.';
-  const kinds = { lesson: 'Lesson', start: 'Starting point', practice: 'Practice', boss: 'Boss round', lab: 'Kitchen lab', polish: 'Practice', fluency: 'Times tables', teach: 'Taught it back', dad: 'Challenged Dad', goal: 'Daily goal' };
+  const kinds = { lesson: 'Lesson', start: 'Starting point', practice: 'Practice', boss: 'Boss round', lab: 'Kitchen lab', polish: 'Practice', fluency: 'Times tables', arcade: 'Comet Patrol', teach: 'Taught it back', dad: 'Challenged Dad', goal: 'Daily goal' };
   const hist = (S.log || []).filter((x) => kinds[x.kind] && (x.done || !['lesson', 'start', 'practice', 'boss', 'polish', 'lab'].includes(x.kind))).slice(-12).reverse().map((x) => {
-    const d = x.kind === 'lesson' || x.kind === 'polish' || x.kind === 'lab' || x.kind === 'teach' ? esc(lessonTitle(x.lesson)) : x.kind === 'start' ? SUBJ[x.subject] : x.kind === 'fluency' ? `${x.right} of ${x.n} right first time${x.timed ? `, ${mmss(x.secs)}` : ''}` : x.kind === 'dad' ? `Dad got ${x.dad} of ${x.of}` : x.total ? `${x.right} of ${x.total} right` : '';
+    const d = x.kind === 'lesson' || x.kind === 'polish' || x.kind === 'lab' || x.kind === 'teach' ? esc(lessonTitle(x.lesson)) : x.kind === 'start' ? SUBJ[x.subject] : x.kind === 'fluency' ? `${x.right} of ${x.n} right first time${x.timed ? `, ${mmss(x.secs)}` : ''}` : x.kind === 'arcade' ? `score ${x.score}, wave ${x.wave}` : x.kind === 'dad' ? `Dad got ${x.dad} of ${x.of}` : x.total ? `${x.right} of ${x.total} right` : '';
     return `<li><span class="when">${fmtDM(x.date)}</span><span class="grow small"><b>${kinds[x.kind]}</b>${d ? ` · ${d}` : ''}</span><span class="small" style="color:var(--gold);font-weight:700">+${x.xp || 0}</span></li>`;
   }).join('');
   const offs = (S.profile.daysOff || []).filter((d) => d >= COURSE.cal.fullStart || d >= addDays(today(), -60));
@@ -1861,6 +1925,7 @@ function renderMe() {
       <h3>Avatars</h3><div class="locker">${avatars.map(item).join('')}</div>
       <h3>Frames</h3><div class="locker">${frames.map(item).join('')}</div>
       <h3>Colours</h3><div class="locker">${colours.map(item).join('')}</div></div>
+    <div data-slot="me-rewards">${meRewardsCard()}</div>
     <div class="card"><h2>Your journey</h2><div class="themes">${Object.entries(THEMES).map(([k, x]) => `<button type="button" class="theme-card${S.profile.theme === k ? ' on' : ''}" data-action="set-theme" data-t="${k}"><span class="big emo">${x.icon}</span><b>${x.name}</b></button>`).join('')}</div></div>
     <div class="card"><h2>Read aloud</h2><p class="small muted">Adds a "Read to me" button to lessons and questions. Handy when your eyes are tired.</p>
       <div class="toggle-row"><button type="button" class="${S.profile.readAloud ? '' : 'on'}" data-action="read-aloud" data-v="0">Off</button><button type="button" class="${S.profile.readAloud ? 'on' : ''}" data-action="read-aloud" data-v="1">On</button>
@@ -1875,8 +1940,7 @@ const sayTest = () => {
   if (!('speechSynthesis' in window)) return toast('This browser cannot read aloud.');
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance('Kia ora Briar. This is how questions will sound.');
-  const vs = speechSynthesis.getVoices();
-  u.voice = vs.find((v) => /en-NZ/i.test(v.lang)) || vs.find((v) => /en-AU/i.test(v.lang)) || vs.find((v) => /en-GB/i.test(v.lang)) || null;
+  u.voice = pickVoice();
   u.rate = 0.95; speechSynthesis.speak(u);
 };
 
@@ -1897,30 +1961,91 @@ function renderParent() {
       ${stale ? `<br><span class="chip warn" style="margin-top:6px">Could not refresh since ${fmtTime(cached.fetchedAt)}</span>` : `<br><span class="muted">Checked ${ago(cached.fetchedAt)}. This page updates itself every few minutes.</span>`}
       <div class="row" style="margin-top:10px"><button class="btn small soft" data-action="parent-refresh">Refresh now</button></div></div>
     ${parentGateCard(st, cached.gate)}
+    ${parentRewardsCard(st, cached.rewards || [])}
     ${hasProgress(cached.state) ? parentBody(st) : ''}`;
 }
-// YouTube and Roblox as the sheet last set them, and as NextDNS itself last reported them, so a hand change shows
+// the lock as the sheet last set it, and as NextDNS itself last reported it, so a change by hand shows; Dad's buttons
 function parentGateCard(st, g) {
   if (!g || !g.on) return '';
-  const t = today(), d = gateDay(t, st, g), e = d.e, sh = d.sheet;
-  const when = (iso) => { const ts = Date.parse(iso); return isoDate(new Date(ts)) === t ? fmtTime(ts) : `${fmt(isoDate(new Date(ts)))} ${fmtTime(ts)}`; };
-  const waived = e.nothing && !e.session; // nothing was ready for her to do today, so the goal alone opens them
-  let now;
+  const t = g.day || today(), d = gateDay(t, st, g), e = d.e, sh = d.sheet, full = lockFull(g);
+  const when = (iso) => { const ts = Date.parse(iso); return isoDate(new Date(ts)) === today() ? fmtTime(ts) : `${fmt(isoDate(new Date(ts)))} ${fmtTime(ts)}`; };
+  const waived = e.nothing && !e.session; // nothing was ready for her to do today, so the goal alone opens it
+  const sofar = `So far today: ${waived ? '' : `${e.session ? 'a session done' : 'no session yet'}, `}${xpOn(t, st)} of ${GOAL} XP.`;
+  let now, btn = '';
   if (d.free) now = `<b>Open all day today</b> (${d.free === 'Weekend' ? 'the weekend' : esc(d.free)}).`;
-  else if (sh && sh.open) now = sh.earned ? `<b>Unlocked</b>${sh.setAt ? ` at ${when(sh.setAt)}` : ''}, after ${waived ? 'her daily goal (nothing new was ready for her to do today, so no session was needed)' : 'her session and daily goal'}.` : '<b>Still open from earlier.</b> The sheet locks them again at its next check, within 10 minutes.';
-  else if (e.both) now = '<b>Earned today.</b> The sheet is unlocking them now.';
-  else if (waived) now = `<b>Locked</b> until she reaches her daily goal. Nothing new was ready for her to do today, so no session is needed. So far today: ${xpOn(t, st)} of ${GOAL} XP.`;
-  else now = `<b>Locked</b> until she finishes a session and reaches her daily goal. So far today: ${e.session ? 'a session done' : 'no session yet'}, ${xpOn(t, st)} of ${GOAL} XP.`;
-  if (!d.free && dayOff(t, st)) now += ' She marked today as a day off: that keeps her streak, but does not open them.';
+  else if (sh && sh.open && sh.setWhy === 'dad' && !e.both) {
+    now = `<b>Open because you opened it for today</b>${g.dadAt ? ` at ${when(g.dadAt)}` : ''}. She has not earned it yet. ${sofar}`;
+    btn = '<button class="btn small soft" data-action="parent-undo">Lock it again</button>';
+  } else if (sh && sh.open) now = sh.earned || e.both ? `<b>Unlocked</b>${sh.setAt ? ` at ${when(sh.setAt)}` : ''}, after ${waived ? 'her daily goal (nothing new was ready for her to do today, so no session was needed)' : 'her session and daily goal'}.` : '<b>Still open from earlier.</b> The sheet locks it again at its next check, within 10 minutes.';
+  else if (e.both) now = '<b>Earned today.</b> The sheet is unlocking it now.';
+  else if (waived) now = `<b>Locked</b> until she reaches her daily goal. Nothing new was ready for her to do today, so no session is needed. ${sofar}`;
+  else now = `<b>Locked</b> until she finishes a session and reaches her daily goal. ${sofar}`;
+  if (!d.free && !(sh && sh.open) && !e.both) btn = '<button class="btn small soft" data-action="parent-open">Open it for today</button>';
+  if (!d.free && dayOff(t, st)) now += ' She marked today as a day off: that keeps her streak, but does not open it.';
   const coming = Object.keys(g.freeDays || {}).filter((x) => x > t && isoWd(x) <= 5).sort().slice(0, 3)
     .map((x) => `${fmt(x)} (${esc(g.freeDays[x])})`);
   const ids = g.services || Object.keys(GATE_NAMES), live = g.live && g.live.svc;
-  const liveTxt = live ? ids.map((id) => `${GATE_NAMES[id] || id} ${live[id] ? 'blocked' : 'open'}`).join(', ') : '';
-  const byHand = !!(live && sh && ids.some((id) => !!live[id] === !!sh.open));
-  return `<div class="card section"><h2>YouTube and Roblox</h2><p class="small">${now}</p>
-    ${liveTxt ? `<p class="small muted" style="margin-top:6px">NextDNS right now: ${liveTxt} (checked ${ago(Date.parse(g.live.at))}).${byHand ? ' That differs from what the sheet set, so it was changed by hand in NextDNS. It stays that way until midnight.' : ''}</p>` : ''}
+  const tl = g.live && typeof g.live.tlds === 'number' ? g.live.tlds : null;
+  const liveTxt = live ? ids.map((id) => `${GATE_NAMES[id] || id} ${live[id] ? 'blocked' : 'open'}`).join(', ')
+    + (tl === null ? '' : tl ? `, and every other website except the allowlist (${tl.toLocaleString('en-NZ')} top-level domains blocked)` : ', and no other websites blocked') : '';
+  const lockedNow = !!(sh && !sh.open);
+  const byHand = !!(live && sh && (ids.some((id) => !!live[id] !== lockedNow) || (tl !== null && (tl > 0) !== (lockedNow && g.setMode === 'full'))));
+  const mode = `<div class="toggle-row" style="margin-top:10px"><button type="button" class="${full ? 'on' : ''}" data-action="parent-mode" data-m="full"${full ? ' disabled' : ''}>Lock everything but the app</button><button type="button" class="${full ? '' : 'on'}" data-action="parent-mode" data-m="services"${full ? '' : ' disabled'}>YouTube and Roblox only</button></div>`;
+  return `<div class="card section"><h2>${full ? 'The lock on her laptop' : 'YouTube and Roblox'}</h2><p class="small">${now}</p>
+    ${btn ? `<div class="row" style="margin-top:10px">${btn}</div>` : ''}
+    ${liveTxt ? `<p class="small muted" style="margin-top:8px">NextDNS right now: ${liveTxt} (checked ${ago(Date.parse(g.live.at))}).${byHand ? ' That differs from what the sheet set, so it was changed by hand in NextDNS. It stays that way until midnight.' : ''}</p>` : ''}
     ${g.error ? `<p class="small" style="margin-top:6px"><span class="chip warn">Problem</span> Could not reach NextDNS at ${when(g.error.at)}: ${esc(g.error.msg)}. The sheet tries again every 10 minutes.</p>` : ''}
-    <details class="how"><summary>How it works</summary><p>Monday to Friday, YouTube and Roblox are blocked on her laptop from midnight until she finishes a session (a lesson, practice, starting point, boss round or kitchen lab) and reaches her daily goal of ${GOAL} XP. Then they open for the rest of the day. If nothing new is ready for her to do, the daily goal alone opens them (times tables get her there). Weekends and public holidays are open all day${coming.length ? `; the next weekday ones are ${coming.join(', ')}` : ''}. A day she marks off keeps her streak but does not open them. A change you make by hand in the NextDNS app or at my.nextdns.io (Parental Control) stays until midnight, except that earning the unlock still opens them.</p></details></div>`;
+    ${g.tz && g.tz !== 'Pacific/Auckland' ? `<p class="small muted" style="margin-top:6px">Her laptop is on ${esc(g.tz)} time, so her day starts and ends at midnight there.</p>` : ''}
+    <p class="small" style="margin-top:12px"><b>What it locks</b></p>${mode}
+    <details class="how"><summary>How it works</summary><p>Monday to Friday, ${full ? "every website except Briar's Learning is blocked on her laptop" : 'YouTube and Roblox are blocked on her laptop'} from midnight until she finishes a session (a lesson, practice, starting point, boss round or kitchen lab) and reaches her daily goal of ${GOAL} XP. Then ${full ? 'everything opens' : 'they open'} for the rest of the day. If nothing new is ready for her to do, the daily goal alone opens it (times tables get her there). Weekends and public holidays are open all day${coming.length ? `; the next weekday ones are ${coming.join(', ')}` : ''}. A day she marks off keeps her streak but does not open it.</p>
+      <p>Open it for today lasts until midnight; Lock it again undoes it, unless she has earned it by then. ${full ? 'To keep one site open all the time (WhatsApp, say), add it to the allowlist in NextDNS: my.nextdns.io, then Briar\'s laptop, then Allowlist. ' : ''}A block or unblock you make by hand in NextDNS stays until midnight, except that earning the unlock still opens it; the allowlist stays as you leave it. Allow a few minutes after any change for her laptop to catch up.</p></details></div>`;
+}
+// Dad's real rewards: what, at which level, when she reached it and whether he has given it
+function parentRewardsCard(st, list) {
+  const tot = xpTotal(st), lv = levelOf(tot).level, rs = rewardsSorted(list);
+  const byDay = {};
+  (st.log || []).forEach((x) => { byDay[x.date] = (byDay[x.date] || 0) + (x.xp || 0); });
+  const sessDays = [...new Set((st.log || []).filter((x) => x.counts && x.kind !== 'auto').map((x) => x.date))];
+  const avg = sessDays.length ? Math.round(sessDays.reduce((a, dd) => a + byDay[dd], 0) / sessDays.length) : 0;
+  const rows = rs.map((r) => {
+    const on = r.level <= lv ? levelReachedOn(r.level, st) : null;
+    const status = r.given ? `Given ${fmtDM(r.given)}` : r.level <= lv ? `<b>Reached${on ? ` ${fmtDM(on)}` : ''}</b>, not given yet` : `${(levelStart(r.level) - tot).toLocaleString('en-NZ')} XP to go`;
+    return `<li class="reward-row"><span class="grow small"><b>Level ${r.level}:</b> ${esc(r.what)}<br><span class="muted">${status}</span></span>
+      <span class="row">${r.level <= lv ? `<button class="btn small soft" data-action="reward-given" data-id="${esc(r.id)}">${r.given ? 'Mark not given' : 'Mark as given'}</button>` : ''}<button class="btn small ghost" data-action="reward-del" data-id="${esc(r.id)}">Remove</button></span></li>`;
+  }).join('');
+  const opts = Array.from({ length: 25 }, (_, i) => lv + 1 + i).map((L) => {
+    const to = levelStart(L) - tot;
+    return `<option value="${L}">Level ${L}: ${to.toLocaleString('en-NZ')} XP to go${avg ? ` (about ${plural(Math.max(1, Math.ceil(to / avg)), 'day')})` : ''}</option>`;
+  }).join('');
+  return `<div class="card section"><h2>🎁 Real rewards</h2>
+    <p class="small">Something real at a level, such as a movie night pick. She sees the next one on her Today page and gets a cheer when she reaches it. She is on level ${lv} with ${tot.toLocaleString('en-NZ')} XP.${avg ? ` Her days with a session have brought ${avg} XP on average (${plural(sessDays.length, 'day')} so far), which the level list uses to say about how many such days each level is away.` : ''}</p>
+    ${rows ? `<ul class="list" style="margin-top:8px">${rows}</ul>` : '<p class="small muted" style="margin-top:8px">None yet.</p>'}
+    <div class="reward-add"><input id="reward-what" type="text" maxlength="80" autocomplete="off" placeholder="Such as: movie night pick" aria-label="The reward"><select id="reward-level" aria-label="At which level">${opts}</select><button class="btn small" data-action="reward-add">Add</button></div></div>`;
+}
+// Dad's buttons send these with the parent key; the answer brings the lock and the rewards back
+async function parentPost(body, okMsg) {
+  try {
+    const j = await api('POST', Object.assign({ k: parentKey() }, body));
+    if (!j.ok) throw new Error(j.error || 'not saved');
+    if (parentData) {
+      if ('gate' in j) parentData.gate = j.gate;
+      if (Array.isArray(j.rewards)) parentData.rewards = j.rewards;
+      parentData.fetchedAt = Date.now();
+      localStorage.setItem(LS.parentCache, JSON.stringify(parentData));
+      renderParent();
+    } else await parentFetch();
+    toast(okMsg);
+  } catch (e) {
+    toast(navigator.onLine ? `Could not save that just now: ${e.message || e}` : 'Offline just now. Try again when you are back online.');
+    renderParent(); // puts the armed button's own words back
+  }
+}
+const parentRewards = () => ((parentData || (() => { try { return JSON.parse(localStorage.getItem(LS.parentCache)); } catch (e) { return null; } })() || {}).rewards || []);
+function rewardAdd() {
+  const what = ((document.getElementById('reward-what') || {}).value || '').replace(/\s+/g, ' ').trim();
+  const level = Number((document.getElementById('reward-level') || {}).value);
+  if (!what) return toast('Type the reward first, such as movie night pick.');
+  return parentPost({ a: 'rewards', rewards: parentRewards().concat([{ id: uid(), what: what.slice(0, 80), level }]) }, `Added: ${what.slice(0, 80)}, at level ${level}.`);
 }
 function loadedState(raw) {
   const b = blankState(), s = raw || {};
@@ -1947,10 +2072,12 @@ function parentBody(st) {
     return `<li style="display:block"><div class="small"><b>${SUBJ[s]}${parts(s).length > 1 ? `, part ${i + 1}` : ''}</b> · ${fmt(rec.date, true)} · ${v.filter((x) => x === 'right').length} right, ${v.filter((x) => x === 'wrong').length} wrong, ${v.filter((x) => x === 'skip' || x === 'auto').length} not learnt yet</div>
       ${known.length ? `<div class="tiny muted" style="margin-top:2px">Skipped as known: ${known.map((id) => esc(lessonTitle(id))).join(', ')}</div>` : ''}</li>`;
   }).join('')).join('');
-  const kinds = { lesson: 'Lesson', start: 'Starting point', practice: 'Practice', boss: 'Boss round', lab: 'Kitchen lab', polish: 'Polish', fluency: 'Times tables' };
-  const sess = (st.log || []).filter((x) => kinds[x.kind] && (x.done || x.kind === 'fluency')).slice(-15).reverse().map((x) => {
-    const d = x.lesson ? esc(lessonTitle(x.lesson)) : x.kind === 'start' ? SUBJ[x.subject] : x.kind === 'fluency' ? `${x.right} of ${x.n} first time${x.timed ? `, ${mmss(x.secs)}` : ''}` : '';
-    return `<tr><td>${fmtDM(x.date)}</td><td>${kinds[x.kind]}${d ? `: ${d}` : ''}</td><td>${x.total ? `${x.right}/${x.total}` : ''}</td><td>${x.mins || ''}</td><td>${x.xp || 0}</td></tr>`;
+  const kinds = { lesson: 'Lesson', start: 'Starting point', practice: 'Practice', boss: 'Boss round', lab: 'Kitchen lab', polish: 'Polish', fluency: 'Times tables', arcade: 'Comet Patrol' };
+  const sess = (st.log || []).filter((x) => kinds[x.kind] && (x.done || x.kind === 'fluency' || x.kind === 'arcade')).slice(-15).reverse().map((x) => {
+    const d = x.lesson ? esc(lessonTitle(x.lesson)) : x.kind === 'start' ? SUBJ[x.subject] : x.kind === 'fluency' ? `${x.right} of ${x.n} first time${x.timed ? `, ${mmss(x.secs)}` : ''}`
+      : x.kind === 'arcade' ? `score ${x.score}, wave ${x.wave}` : '';
+    const right = x.kind === 'arcade' ? `${x.hits} hit${x.hits === 1 ? '' : 's'}` : x.total ? `${x.right}/${x.total}` : '';
+    return `<tr><td>${fmtDM(x.date)}</td><td>${kinds[x.kind]}${d ? `: ${d}` : ''}</td><td>${right}</td><td>${x.kind === 'arcade' ? Math.max(1, Math.round((x.secs || 0) / 60)) : x.mins || ''}</td><td>${x.xp || 0}</td></tr>`;
   }).join('');
   const bosses = (st.log || []).filter((x) => x.kind === 'boss' && x.done);
   const dads = (st.log || []).filter((x) => x.kind === 'dad');
@@ -1987,7 +2114,7 @@ function parentBody(st) {
     ${teach.length ? `<div class="card"><h2>Teach it back</h2><ul class="list">${teach.map((x) => `<li><span class="when">${fmtDM(x.date)}</span><span class="grow small">${esc(lessonTitle(x.lesson))}: ${['we got stuck', 'some of it', 'they got it'][x.how]}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}</span></li>`).join('')}</ul></div>` : ''}
     ${flags.length ? `<div class="card"><h2>Confusing bits she flagged</h2><ul class="result-list">${flags.map((f) => `<li><div class="tiny muted">${fmt(f.date)} · ${esc(lessonTitle(f.lesson))} · ${esc(f.where || '')}</div>${f.q ? `<div class="small"><b>${esc(f.q)}</b></div>` : ''}<div class="small">${esc(f.note)}</div></li>`).join('')}</ul></div>` : ''}
     ${helpCard(st, true)}
-    <div class="card"><h2>Times tables</h2><p class="small">${mastered} of 121 facts (2 to 12) right three times in a row.${bests.length ? ` Best ${bests.length === 1 ? 'time' : 'times'} (only against her own): ${bests.join('; ')}.` : ''}</p>${heatMap(st)}</div>
+    <div class="card"><h2>Times tables</h2><p class="small">${mastered} of 121 facts (2 to 12) right three times in a row.${bests.length ? ` Best ${bests.length === 1 ? 'time' : 'times'} (only against her own): ${bests.join('; ')}.` : ''}${arcadeTxt(st) ? ` ${arcadeTxt(st)}` : ''}</p>${heatMap(st)}</div>
     ${offs.length ? `<div class="card quiet"><p class="small">Days off taken: ${offs.map((d) => fmt(d)).join(', ')}.</p></div>` : ''}
     <div class="card quiet"><h2>Lessons written</h2><p class="small">${written} of ${COURSE.lessons.length} written so far.${unwritten.length ? ` Next to write: ${unwritten.map((l) => `${l.id} ${esc(l.title)} (planned ${fmtDM(l.planDate)})`).join('; ')}.` : ''}</p>
       <p class="tiny muted" style="margin-top:6px">${esc(COURSE.sources.maths || '')}. ${esc(COURSE.sources.science || '')}.</p></div>`;
@@ -1997,7 +2124,7 @@ async function parentFetch(loud, again) {
   try {
     const j = await api('GET', { k: parentKey() });
     if (!j.ok) throw new Error(j.error || 'not allowed');
-    parentData = { state: j.state, syncedAt: j.syncedAt, gate: j.gate || null, fetchedAt: Date.now() };
+    parentData = { state: j.state, syncedAt: j.syncedAt, gate: j.gate || null, rewards: Array.isArray(j.rewards) ? j.rewards : [], fetchedAt: Date.now() };
     localStorage.setItem(LS.parentCache, JSON.stringify(parentData));
     if (loud) toast('Up to date.');
   } catch (e) {
@@ -2006,6 +2133,14 @@ async function parentFetch(loud, again) {
     if (!again && navigator.onLine) setTimeout(() => parentFetch(false, true), 5000);
   }
   renderParent();
+}
+
+// Comet Patrol (35-arcade.js) in one line for Dad: her best game and how many she has played, from her log
+function arcadeTxt(st) {
+  const g = (st.log || []).filter((x) => x.kind === 'arcade');
+  if (!g.length) return '';
+  const b = g.reduce((m, x) => ((x.score || 0) > (m.score || 0) ? x : m), g[0]);
+  return `Comet Patrol: best score ${(b.score || 0).toLocaleString('en-NZ')} (wave ${b.wave || 1}, ${fmtDM(b.date)}), ${plural(g.length, 'game')} played.`;
 }
 
 /* ---------------- what goes to the progress sheet ---------------- */
@@ -2020,7 +2155,7 @@ function buildSummary(st) {
   const t = today(), info = streakInfo(st), lv = levelOf(xpTotal(st)), hs = helpStats(st);
   const wkFrom = weekStart(t), wkDays = new Set((st.log || []).filter((x) => x.counts && x.date >= wkFrom).map((x) => x.date)).size;
   const sx = { maths: subjStats('maths', st, t), science: subjStats('science', st, t) };
-  const kinds = { lesson: 'Lesson', start: 'Starting point', practice: 'Practice', boss: 'Boss round', lab: 'Kitchen lab', polish: 'Polish', fluency: 'Times tables' };
+  const kinds = { lesson: 'Lesson', start: 'Starting point', practice: 'Practice', boss: 'Boss round', lab: 'Kitchen lab', polish: 'Polish', fluency: 'Times tables', arcade: 'Comet Patrol' };
   const bosses = (st.log || []).filter((x) => x.kind === 'boss' && x.done);
   const dads = (st.log || []).filter((x) => x.kind === 'dad');
   const mastered = Object.entries(st.facts || {}).filter(([k, r]) => /^(\d+)x(\d+)$/.test(k) && (r.row || 0) >= 3).length;
@@ -2046,6 +2181,7 @@ function buildSummary(st) {
     ['Teach it back', String((st.log || []).filter((x) => x.kind === 'teach').length)],
     ['Confusing bits flagged', String((st.flags || []).length)],
     ['Times tables facts with 3 right in a row (2 to 12)', `${mastered} of 121`],
+    ['Comet Patrol (space game)', arcadeTxt(st) || 'Not played yet'],
     ['Days off', (st.profile.daysOff || []).length ? (st.profile.daysOff || []).slice(-8).map((d) => fmt(d)).join(', ') : 'None'],
     ...hs.rows.map((r) => [`After a miss: ${r.label.toLowerCase()}`, r.n ? `${r.n} time${r.n === 1 ? '' : 's'}; right next time ${nextTimeTxt(r)}` : '-']),
     ['Questions like it, right first go', hs.twinOf ? `${hs.twinRight} of ${hs.twinOf}` : '-'],
@@ -2053,9 +2189,10 @@ function buildSummary(st) {
     ['Lessons written', `${COURSE.lessons.filter((l) => l.ready).length} of ${COURSE.lessons.length}${nextUnwritten ? `; next to write ${nextUnwritten.id} ${nextUnwritten.title}, planned for ${fmt(nextUnwritten.planDate, true)}` : ''}`],
     ['App version', VERSION],
   ];
-  const sessions = (st.log || []).filter((x) => kinds[x.kind] && (x.done || x.kind === 'fluency')).slice().reverse().map((x) => [
+  const sessions = (st.log || []).filter((x) => kinds[x.kind] && (x.done || x.kind === 'fluency' || x.kind === 'arcade')).slice().reverse().map((x) => [
     fmt(x.date, true), fmtTime(x.t), kinds[x.kind], x.subject ? SUBJ[x.subject] : '', x.lesson ? `${x.lesson} ${lessonTitle(x.lesson)}` : '',
-    x.kind === 'fluency' ? `${x.right}/${x.n}` : x.total ? `${x.right}/${x.total}` : '', x.kind === 'fluency' ? (x.timed ? mmss(x.secs) : '') : String(x.mins || ''), String(x.xp || 0)]);
+    x.kind === 'fluency' ? `${x.right}/${x.n}` : x.kind === 'arcade' ? `${x.hits} hits, score ${x.score}, wave ${x.wave}` : x.total ? `${x.right}/${x.total}` : '',
+    x.kind === 'fluency' ? (x.timed ? mmss(x.secs) : '') : x.kind === 'arcade' ? String(Math.max(1, Math.round((x.secs || 0) / 60))) : String(x.mins || ''), String(x.xp || 0)]);
   const skills = COURSE.lessons.slice().sort((a, b) => a.order - b.order).filter((l) => isLearnt(l.id, st) || (st.lessons[l.id] && st.lessons[l.id].back)).map((l) => {
     const r = st.review[l.id] || {}, rec = st.lessons[l.id] || {};
     return [l.id, SUBJ[l.subject], plain(unitOf(l.id).title), l.title, rec.done ? `Learnt ${fmt(rec.date, true)}` : rec.known ? 'Known from the starting point' : 'Sent back to learn properly',
@@ -2097,11 +2234,12 @@ function route() {
   stopSpeaking();
   lastDay = today(); lastRender = Date.now();
   if (MODE === 'parent') return renderParent();
-  if (updateWaiting && !['run', 'game'].includes(page)) { location.reload(); return; }
+  if (updateWaiting && !['run', 'game', 'arcade'].includes(page)) { location.reload(); return; }
   document.body.classList.remove('onboard');
   if (page !== 'run' && RUN) { saveRun(); RUN = null; }
   if (page !== 'game' && GAME) { GAME = null; clearInterval(timerInt); }
-  document.body.classList.toggle('in-run', page === 'run' || page === 'game');
+  if (page !== 'arcade' && ARC) stopArcade(); // Comet Patrol (35-arcade.js) ends its game and stops its sounds
+  document.body.classList.toggle('in-run', ['run', 'game', 'arcade'].includes(page));
   window.scrollTo(0, 0);
   paintXP();
   switch (page) {
@@ -2111,6 +2249,9 @@ function route() {
       location.hash = '#/today'; return;
     case 'game':
       if (GAME) return renderGame();
+      location.hash = '#/games'; return;
+    case 'arcade':
+      if (ARC) return renderArcade();
       location.hash = '#/games'; return;
     case 'map': setTab('map'); return renderMap();
     case 'games': setTab('games'); return renderGames();
@@ -2327,6 +2468,16 @@ const ACTIONS = {
   'install-later': () => { localStorage.setItem(LS.installLater, today()); paintInstall(); toast('No problem. The Install button is in Me when you want it.'); },
   // parent view
   'parent-refresh': () => parentFetch(true),
+  'parent-open': (el) => { if (!armed(el, 'Tap again to open it until midnight')) return; return parentPost({ a: 'gate', open: true }, 'Opened for the rest of today. Give her laptop a few minutes to catch up.'); },
+  'parent-undo': (el) => { if (!armed(el, 'Tap again to lock it')) return; return parentPost({ a: 'gate', open: false }, 'Locked again (unless she has earned it). Give her laptop a few minutes.'); },
+  'parent-mode': (el) => {
+    const m = el.dataset.m;
+    if (!armed(el, m === 'full' ? 'Tap again: lock everything' : 'Tap again: YouTube and Roblox only')) return;
+    return parentPost({ a: 'gate', mode: m }, m === 'full' ? 'The lock now shuts everything but the app.' : 'The lock now shuts YouTube and Roblox only.');
+  },
+  'reward-add': () => rewardAdd(),
+  'reward-del': (el) => { if (!armed(el, 'Tap again to remove')) return; return parentPost({ a: 'rewards', rewards: parentRewards().filter((r) => r.id !== el.dataset.id) }, 'Removed.'); },
+  'reward-given': (el) => parentPost({ a: 'rewards', rewards: parentRewards().map((r) => (r.id === el.dataset.id ? Object.assign({}, r, { given: r.given ? null : today() }) : r)) }, 'Saved.'),
 };
 document.addEventListener('click', guard((ev) => {
   if (ev.target.id === 'sheet') return closeSheet();
@@ -2334,6 +2485,7 @@ document.addEventListener('click', guard((ev) => {
   if (!el || el.disabled) return;
   const a = el.dataset.action;
   if (a.startsWith('lab-') && a !== 'lab-open') return labAction(a, el);
+  if (a.startsWith('arc-')) return arcadeAction(a, el);
   const fn = ACTIONS[a];
   if (fn) { lastRender = Date.now(); return fn(el, ev); }
 }));
@@ -2421,14 +2573,14 @@ document.addEventListener('visibilitychange', () => {
   if (!COURSE || (MODE === 'student' && !S)) return; // still starting up
   if (document.visibilityState !== 'visible') { if (MODE === 'student' && syncMeta().dirtySince) syncNow(); return; }
   if (MODE === 'parent') return parentFetch();
-  if (today() !== lastDay && quietPages.includes(currentPage()) && !RUN && !GAME) route(); // a new day while the laptop slept
+  if (today() !== lastDay && quietPages.includes(currentPage()) && !RUN && !GAME && !ARC) route(); // a new day while the laptop slept
   pullAndMerge();
 });
 setInterval(() => {
   if (!COURSE || MODE !== 'student' || !S) return;
   // earned today but the sheet has not said "unlocked" yet: ask it again, so the card catches up by itself
   if (gateWaiting() && !syncing) pullAndMerge();
-  if (RUN || GAME) return;
+  if (RUN || GAME || ARC) return;
   if (today() !== lastDay && quietPages.includes(currentPage()) && document.getElementById('sheet').hidden) route();
 }, 5 * 60000);
 let resizeT = null;
@@ -2450,9 +2602,13 @@ window.addEventListener('appinstalled', () => {
 function paintInstall() {
   document.querySelectorAll('[data-slot="install"]').forEach((el) => { el.innerHTML = installCard(el.dataset.where); });
 }
-// the YouTube and Roblox card repaints in place whenever the sheet answers (gateCard in 40-pages.js)
+// the lock card repaints in place whenever the sheet answers (gateCard in 40-pages.js), and so does Dad's next reward
 function paintGate() {
   document.querySelectorAll('[data-slot="gate"]').forEach((el) => { el.innerHTML = gateCard(el.dataset.where); });
+}
+function paintRewards() {
+  document.querySelectorAll('[data-slot="reward"]').forEach((el) => { el.innerHTML = rewardCard(); });
+  document.querySelectorAll('[data-slot="me-rewards"]').forEach((el) => { el.innerHTML = meRewardsCard(); });
 }
 async function installApp() {
   const ev = installEvt;
@@ -2500,6 +2656,7 @@ async function boot() {
   }
   S = loadState();
   loadGate();
+  loadRewards();
   keepStorage();
   applyLook();
   if (S.updatedAt && !syncMeta().lastOk) setSyncMeta({ dirtySince: S.updatedAt });
@@ -2514,7 +2671,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) { hadController = true; return; }
-    if (MODE === 'parent' || (quietPages.includes(currentPage()) && !RUN && !GAME)) location.reload();
+    if (MODE === 'parent' || (quietPages.includes(currentPage()) && !RUN && !GAME && !ARC)) location.reload();
     else updateWaiting = true;
   });
 }
