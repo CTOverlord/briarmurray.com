@@ -420,3 +420,68 @@ body.in-run .toast, body.parent .toast, body.onboard .toast { bottom: calc(20px 
 /* cards that sit inside a repaintable slot (YouTube and Roblox, Install) keep the usual gaps */
 [data-slot] > .card { margin-top: 14px; }
 [data-slot] + .card, [data-slot] + .grid2 { margin-top: 14px; }
+
+/* ---------------- Comet Patrol (35-arcade.js) ---------------- */
+/* the game stays dark whatever the app's light or dark setting; her colour still lights the laser, the nebula and the box */
+body.arc-on main { max-width: 992px; padding-top: 12px; }
+.arc { --arc-ink: #eef0ff; --arc-dim: #a9b0d8; }
+.arc-stage { position: relative; border-radius: 18px; overflow: hidden; background: #050816; box-shadow: 0 12px 40px rgba(5, 8, 30, .35); -webkit-user-select: none; user-select: none; }
+.arc-hud { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 10px; background: linear-gradient(180deg, #121838, #0a0f26); color: var(--arc-ink); border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.arc-stats { display: flex; align-items: baseline; gap: 10px; }
+.arc-score { font-size: 1.3rem; font-weight: 850; font-variant-numeric: tabular-nums; min-width: 3ch; }
+.arc-wave { font-size: .9rem; font-weight: 700; color: var(--arc-dim); }
+.arc-combo { font-size: .8rem; font-weight: 850; padding: 1px 9px; border-radius: 99px; background: var(--gold); color: #2a1d00; }
+.arc-slow { font-size: .8rem; font-weight: 850; padding: 1px 9px; border-radius: 99px; background: #bfeaff; color: #08324a; }
+.arc-combo:empty, .arc-slow:empty { display: none; }
+.arc-shields { display: inline-flex; gap: 2px; font-size: 1rem; line-height: 1; }
+.arc-shields .off { opacity: .2; filter: grayscale(1); }
+.arc-btns { display: flex; gap: 6px; margin-left: auto; }
+.arc-ib { min-width: 38px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .18); background: rgba(255, 255, 255, .08); color: var(--arc-ink); font-weight: 750; font-size: .95rem; line-height: 1; cursor: pointer; }
+.arc-ib:hover { background: rgba(255, 255, 255, .16); }
+.arc-ib[hidden] { display: none; }
+.arc-ib[data-armed="1"] { background: var(--bad); border-color: var(--bad); color: #fff; }
+.arc-play { position: relative; }
+.arc-play canvas { display: block; width: 100%; touch-action: manipulation; cursor: text; }
+.arc-pause { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(4, 6, 20, .7); color: var(--arc-ink); text-align: center; }
+.arc-pause[hidden] { display: none; }
+.arc-pause h2 { font-size: 1.7rem; margin-bottom: 4px; }
+.arc-pause .btn { margin-top: 14px; min-width: 200px; }
+.arc-pause .arc-keys { margin-top: 14px; font-size: .85rem; color: var(--arc-dim); }
+.arc-type { margin-top: 12px; }
+#arc-ans { display: block; width: 100%; height: 58px; border-radius: 14px; border: 2px solid var(--line); background: var(--panel); color: var(--ink); font: 800 1.7rem/1 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; text-align: center; letter-spacing: .05em; outline: none; }
+#arc-ans::placeholder { font-size: 1rem; font-weight: 600; letter-spacing: 0; color: var(--dim); }
+#arc-ans:focus { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+#arc-ans.bad { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); animation: arcshake .26s; }
+#arc-ans:disabled { opacity: .6; }
+@keyframes arcshake { 20% { transform: translateX(-7px); } 50% { transform: translateX(6px); } 80% { transform: translateX(-3px); } }
+/* the card on the Games page: best game, the hangar and the next unlock */
+.arc-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.arc-best { flex: none; display: flex; flex-direction: column; align-items: flex-end; text-align: right; line-height: 1.25; }
+.arc-best b { font-size: 1.5rem; font-weight: 850; }
+.arc-hangar { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin-top: 8px; }
+.arc-tile { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 8px 4px; border-radius: 14px; border: 2px solid transparent; background: radial-gradient(circle at 50% 35%, #1d2456, #090c20 72%); color: #eef0ff; font-weight: 750; font-size: .84rem; cursor: pointer; }
+.arc-tile svg { width: 56px; height: 56px; display: block; }
+.arc-tile .lv { font-size: .72rem; font-weight: 650; color: #a9b0d8; }
+.arc-tile.on { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.arc-tile[disabled] { cursor: not-allowed; opacity: .6; }
+.arc-tile[disabled] svg { opacity: .45; filter: grayscale(1); }
+.arc-tile .s-hull { fill: #e4e9f5; } .arc-tile .s-hull2 { fill: #98a4bd; } .arc-tile .s-dark { fill: #2b3249; }
+.arc-tile .s-glass { fill: #7fe0ff; } .arc-tile .s-gold { fill: #f5c04a; } .arc-tile .s-acc { fill: var(--accent); }
+.arc-tile .s-acc2 { fill: color-mix(in srgb, var(--accent) 55%, #fff); } .arc-tile .s-flame { fill: #ffb45a; }
+.arc-card .toggle-row button[disabled] { opacity: .55; cursor: not-allowed; }
+.arc-gear { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.arc-launch { min-height: 56px; font-size: 1.15rem; }
+/* the game-over screen */
+.arc-over .arc-new { color: var(--gold); font-weight: 800; }
+.arc-over-stats { margin-top: 6px; }
+.arc-missed { display: flex; flex-wrap: wrap; gap: 6px; }
+.arc-missed b { padding: 4px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); font-weight: 700; }
+@media (max-width: 520px) {
+  .arc-hud { gap: 4px 8px; padding: 6px 8px; }
+  .arc-score { font-size: 1.1rem; }
+  .arc-ib { min-width: 34px; height: 34px; padding: 0 8px; }
+  #arc-ans { height: 52px; font-size: 1.5rem; }
+  .arc-hangar { grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 6px; }
+  .arc-tile { font-size: .78rem; padding: 6px 2px; }
+  .arc-tile svg { width: 44px; height: 44px; }
+}

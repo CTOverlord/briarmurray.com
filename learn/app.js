@@ -3,7 +3,7 @@
    Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
 'use strict';
 
-const VERSION = '41fde132eb';
+const VERSION = '57adb655e3';
 const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
   parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later', gate: 'briar-learn-gate',
   rewards: 'briar-learn-rewards' };
@@ -341,6 +341,16 @@ function mergeStates(a, b) {
   const union = (x = [], y = []) => { const m = new Map(); y.concat(x).forEach((e) => m.set(e.id, e)); return [...m.values()].sort((p, q) => (p.t || 0) - (q.t || 0)); };
   for (const k of ['log', 'misses', 'followups', 'flags']) base[k] = union(base[k], oth[k]);
   base.profile.daysOff = [...new Set([...(base.profile.daysOff || []), ...(((oth.profile || {}).daysOff) || [])])].sort();
+  // Comet Patrol: ship, laser and sound from the copy where she last changed them; the higher rank, game count and best
+  if (base.arcade || oth.arcade) {
+    const x = base.arcade || {}, y = oth.arcade || {}, m = Object.assign({}, x);
+    if ((y.setAt || 0) > (x.setAt || 0)) for (const k of ['ship', 'laser', 'mute', 'setAt']) if (k in y) m[k] = y[k];
+    m.rank = Math.max(x.rank || 0, y.rank || 0);
+    m.games = Math.max(x.games || 0, y.games || 0);
+    const ok = (v) => (v && typeof v.score === 'number' ? v : null), bx = ok(x.best), by = ok(y.best);
+    if (bx || by) m.best = !bx ? by : !by ? bx : by.score > bx.score ? by : bx;
+    base.arcade = m;
+  }
   base.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   return base;
 }
@@ -1463,7 +1473,8 @@ function renderGames() {
   const learnt = COURSE.lessons.filter((l) => l.ready && isLearnt(l.id)).length;
   const lastBoss = (S.log || []).filter((x) => x.kind === 'boss' && x.done).slice(-1)[0];
   const since = (S.log || []).filter((x) => x.kind === 'lesson' && x.done && (!lastBoss || x.t > lastBoss.t)).length;
-  app().innerHTML = `<section class="hello"><div><h1>Games</h1><p class="sub">Quick practice that earns XP. Never against the clock unless you want it.</p></div></section>
+  app().innerHTML = `<section class="hello"><div><h1>Games</h1><p class="sub">Practice that earns XP. Blast comets, or take the times tables at your own pace.</p></div></section>
+    ${arcadeCard()}
     <div class="card feature"><h2>Times tables</h2><p class="small muted">${ROUND} facts a round. Facts you find tricky come up more often.</p>
       <label class="lab small">Tables</label><div class="toggle-row">${Array.from({ length: 12 }, (_, i) => i + 1).map((n) => `<button type="button" class="${tabs.includes(n) ? 'on' : ''}" data-action="tab-toggle" data-n="${n}">${n}</button>`).join('')}
         <button type="button" data-action="tab-all">All</button></div>
@@ -1475,6 +1486,1264 @@ function renderGames() {
     <div class="card"><h2>${th.bossIcon} ${th.boss}</h2>
       ${ready ? `<p>${BOSS_N} mixed questions from your lessons. Beat it with ${Math.ceil(BOSS_N * 0.7)} or more right, then challenge Dad.</p><div class="step-nav"><button class="btn" data-action="boss">Start the boss round</button></div>`
       : `<p class="small muted">${learnt < 3 ? `Unlocks once you have learnt 3 lessons (${learnt} so far).` : `Ready after ${plural(BOSS_EVERY - since, 'more lesson')}.`} A new one comes every ${BOSS_EVERY} lessons.</p>`}</div>`;
+}
+
+/* ---------------- Comet Patrol: the space arcade game on the Games page ---------------- */
+// Comets fall towards her shields, each carrying a question, and typing the answer fires her laser at it. It starts on
+// her times tables and climbs to division, missing numbers and bigger mental maths once she proves herself (reaching
+// wave 4 with 85% accuracy moves S.arcade.rank up one, and it never goes down), with questions from the maths lessons
+// she has learnt mixed in. Ships, lasers, trails, extra shields and a star bomb unlock with her level, so lessons are the
+// fastest way to new gear. 2 XP a hit, at most 40 a game and 80 a day, so it never takes the place of a lesson.
+// ARC (00-core.js) holds the game while it, or its game-over screen, is on screen. route() in 90-boot.js shows it at
+// #/arcade and calls stopArcade() when she leaves; clicks on data-action="arc-..." come to arcadeAction().
+
+const ARC_GEAR = [
+  { level: 1, kind: 'ship', id: 'scout', name: 'Scout' },
+  { level: 1, kind: 'laser', id: 'beam', name: 'Standard laser' },
+  { level: 3, kind: 'ship', id: 'dart', name: 'Dart' },
+  { level: 4, kind: 'trail', id: 'comet', name: 'Comet trail' },
+  { level: 5, kind: 'ship', id: 'nova', name: 'Nova' },
+  { level: 6, kind: 'laser', id: 'twin', name: 'Twin laser' },
+  { level: 7, kind: 'shield', id: 's4', name: '4th shield' },
+  { level: 8, kind: 'ship', id: 'manta', name: 'Manta' },
+  { level: 9, kind: 'laser', id: 'plasma', name: 'Plasma laser' },
+  { level: 10, kind: 'ship', id: 'aurora', name: 'Aurora' },
+  { level: 11, kind: 'power', id: 'bomb', name: 'Star bomb' },
+  { level: 12, kind: 'ship', id: 'phoenix', name: 'Phoenix' },
+  { level: 13, kind: 'laser', id: 'rainbow', name: 'Rainbow laser' },
+  { level: 14, kind: 'shield', id: 's5', name: '5th shield' },
+  { level: 15, kind: 'ship', id: 'galaxy', name: 'Galaxy' },
+  { level: 18, kind: 'trail', id: 'rainbow', name: 'Rainbow trail' },
+  { level: 20, kind: 'ship', id: 'legend', name: 'Legend' },
+];
+
+// Every ship is drawn from these paths, nose up, about 64 units across: as SVG in the hangar, with Path2D in the game.
+// c is the colour: hull, hull2, dark, glass and gold are fixed; acc is her colour and acc2 a lighter shade of it.
+const ARC_SHIPS = {
+  scout: { nose: [0, -28], guns: [[-21, 15], [21, 15]], tails: [[0, 27]], layers: [
+    { c: 'hull', d: 'M0,-28 L7,-10 L9,2 L24,14 L24,20 L9,17 L5,23 L-5,23 L-9,17 L-24,20 L-24,14 L-9,2 L-7,-10 Z' },
+    { c: 'acc', d: 'M9,4 L24,14 L24,20 L14,18 Z M-9,4 L-24,14 L-24,20 L-14,18 Z' },
+    { c: 'hull2', d: 'M-3,-3 L3,-3 L4,16 L-4,16 Z' },
+    { c: 'glass', d: 'M0,-20 C3,-20 4,-13 4,-10 C4,-6 2,-4 0,-4 C-2,-4 -4,-6 -4,-10 C-4,-13 -3,-20 0,-20 Z' },
+    { c: 'dark', d: 'M-5,23 L5,23 L4,27 L-4,27 Z' }] },
+  dart: { nose: [0, -33], guns: [[-14, 22], [14, 22]], tails: [[0, 30]], layers: [
+    { c: 'hull', d: 'M0,-33 L4,-14 L5,6 L15,20 L15,25 L4,20 L2,26 L-2,26 L-4,20 L-15,25 L-15,20 L-5,6 L-4,-14 Z' },
+    { c: 'hull2', d: 'M5,6 L15,20 L15,25 L4,20 Z M-5,6 L-15,20 L-15,25 L-4,20 Z' },
+    { c: 'acc', d: 'M-1.4,-26 L1.4,-26 L2.2,10 L-2.2,10 Z M4,-6 L11,-1 L4,1 Z M-4,-6 L-11,-1 L-4,1 Z' },
+    { c: 'glass', d: 'M0,-19 C1.8,-19 2.6,-14 2.6,-12 C2.6,-9 1.4,-8 0,-8 C-1.4,-8 -2.6,-9 -2.6,-12 C-2.6,-14 -1.8,-19 0,-19 Z' },
+    { c: 'dark', d: 'M-2,26 L2,26 L1.6,30 L-1.6,30 Z' }] },
+  nova: { nose: [0, -31], guns: [[-21, 11], [21, 11]], tails: [[0, 22]], layers: [
+    { c: 'acc', d: 'M0,-31 L5,-13 L-5,-13 Z M26,15 L11,12 L15,3 Z M-26,15 L-11,12 L-15,3 Z' },
+    { c: 'hull', d: 'M15,1 A15,15 0 1 1 -15,1 A15,15 0 1 1 15,1 Z' },
+    { c: 'hull2', rule: 'evenodd', d: 'M15,1 A15,15 0 1 1 -15,1 A15,15 0 1 1 15,1 Z M11,1 A11,11 0 1 0 -11,1 A11,11 0 1 0 11,1 Z' },
+    { c: 'acc2', d: 'M-2,10 L2,10 L2,14 L-2,14 Z M-2,-12 L2,-12 L2,-8 L-2,-8 Z' },
+    { c: 'glass', d: 'M6,-1 A6,6 0 1 1 -6,-1 A6,6 0 1 1 6,-1 Z' },
+    { c: 'dark', d: 'M-5,15 L5,15 L4,22 L-4,22 Z' }] },
+  manta: { nose: [0, -20], guns: [[-25, 8], [25, 8]], tails: [[0, 26]], layers: [
+    { c: 'hull', d: 'M0,-20 C9,-19 17,-8 31,8 C23,10 15,11 9,16 L3,22 L-3,22 L-9,16 C-15,11 -23,10 -31,8 C-17,-8 -9,-19 0,-20 Z' },
+    { c: 'acc', d: 'M-5,-19 L-9,-29 L-2,-20 Z M5,-19 L9,-29 L2,-20 Z M31,8 C23,10 15,11 9,16 L10,12 C16,8 22,7 31,8 Z M-31,8 C-23,10 -15,11 -9,16 L-10,12 C-16,8 -22,7 -31,8 Z' },
+    { c: 'hull2', d: 'M-2,-8 L2,-8 L3,18 L-3,18 Z' },
+    { c: 'glass', d: 'M0,-14 C3,-14 4,-9 4,-7 C4,-4 2,-2 0,-2 C-2,-2 -4,-4 -4,-7 C-4,-9 -3,-14 0,-14 Z' },
+    { c: 'dark', d: 'M-3,22 L3,22 L2,26 L-2,26 Z' }] },
+  aurora: { nose: [0, -31], guns: [[-22, -6], [22, -6]], tails: [[0, 28]], layers: [
+    { c: 'acc', d: 'M8,17 C12,22 14,27 18,32 C12,30 8,26 5,21 Z M-8,17 C-12,22 -14,27 -18,32 C-12,30 -8,26 -5,21 Z' },
+    { c: 'hull', d: 'M0,-31 C5,-22 7,-10 7,2 L25,-9 C24,4 18,14 8,17 L4,24 L-4,24 L-8,17 C-18,14 -24,4 -25,-9 L-7,2 C-7,-10 -5,-22 0,-31 Z' },
+    { c: 'acc2', d: 'M7,2 L25,-9 C24,-4 22,0 19,3 Z M-7,2 L-25,-9 C-24,-4 -22,0 -19,3 Z' },
+    { c: 'hull2', d: 'M-2,-4 L2,-4 L3,18 L-3,18 Z' },
+    { c: 'glass', d: 'M0,-22 C2.5,-22 3.4,-15 3.4,-12 C3.4,-8 1.8,-6 0,-6 C-1.8,-6 -3.4,-8 -3.4,-12 C-3.4,-15 -2.5,-22 0,-22 Z' },
+    { c: 'dark', d: 'M-4,24 L4,24 L3,28 L-3,28 Z' }] },
+  phoenix: { nose: [0, -31], guns: [[-24, -6], [24, -6]], tails: [[0, 22]], layers: [
+    { c: 'acc', d: 'M5,-4 C14,-15 24,-19 33,-17 C27,-11 29,-7 23,-3 C27,1 25,5 19,5 C21,9 16,13 5,11 Z M-5,-4 C-14,-15 -24,-19 -33,-17 C-27,-11 -29,-7 -23,-3 C-27,1 -25,5 -19,5 C-21,9 -16,13 -5,11 Z' },
+    { c: 'acc2', d: 'M5,0 C12,-6 18,-9 24,-10 C19,-5 17,-1 5,4 Z M-5,0 C-12,-6 -18,-9 -24,-10 C-19,-5 -17,-1 -5,4 Z' },
+    { c: 'gold', d: 'M-3,14 L-9,31 L0,24 L9,31 L3,14 Z' },
+    { c: 'hull', d: 'M0,-31 C5,-25 6,-15 5,-5 L5,15 L0,22 L-5,15 L-5,-5 C-6,-15 -5,-25 0,-31 Z' },
+    { c: 'glass', d: 'M0,-22 C2,-22 3,-17 3,-14 C3,-10 1.5,-9 0,-9 C-1.5,-9 -3,-10 -3,-14 C-3,-17 -2,-22 0,-22 Z' }] },
+  galaxy: { nose: [0, -12], guns: [[-13, -28], [13, -28]], tails: [[-13, 26], [13, 26]], layers: [
+    { c: 'acc2', d: 'M-26,4 L-18,-2 L-18,14 L-26,16 Z M26,4 L18,-2 L18,14 L26,16 Z' },
+    { c: 'hull2', d: 'M-8,-6 L8,-6 L10,12 L-10,12 Z' },
+    { c: 'hull', d: 'M-13,-28 L-8,-16 L-8,22 L-18,22 L-18,-16 Z M13,-28 L18,-16 L18,22 L8,22 L8,-16 Z' },
+    { c: 'acc', d: 'M-13,-21 L-11,-15 L-11,17 L-15,17 L-15,-15 Z M13,-21 L15,-15 L15,17 L11,17 L11,-15 Z' },
+    { c: 'glass', d: 'M0,-12 C4,-12 6,-7 6,-4 C6,0 3,2 0,2 C-3,2 -6,0 -6,-4 C-6,-7 -4,-12 0,-12 Z' },
+    { c: 'dark', d: 'M-17,22 L-9,22 L-10,26 L-16,26 Z M9,22 L17,22 L16,26 L10,26 Z' }] },
+  legend: { nose: [0, -32], guns: [[-22, -16], [22, -16]], tails: [[0, 26]], layers: [
+    { c: 'gold', rule: 'evenodd', d: 'M28,0 A28,28 0 1 1 -28,0 A28,28 0 1 1 28,0 Z M25,0 A25,25 0 1 0 -25,0 A25,25 0 1 0 25,0 Z' },
+    { c: 'hull', d: 'M0,-32 L6,-12 L22,-16 L12,-2 L26,12 L8,10 L0,26 L-8,10 L-26,12 L-12,-2 L-22,-16 L-6,-12 Z' },
+    { c: 'acc', d: 'M0,-22 L4,-9 L14,-11 L8,-1 L16,8 L5,7 L0,17 L-5,7 L-16,8 L-8,-1 L-14,-11 L-4,-9 Z' },
+    { c: 'gold', d: 'M0,-32 L2,-25 L-2,-25 Z M26,12 L20,11 L22,8 Z M-26,12 L-20,11 L-22,8 Z' },
+    { c: 'glass', d: 'M0,-12 C3,-12 4,-7 4,-5 C4,-2 2,0 0,0 C-2,0 -4,-2 -4,-5 C-4,-7 -3,-12 0,-12 Z' }] },
+};
+const ARC_INK = { hull: '#e4e9f5', hull2: '#98a4bd', dark: '#2b3249', glass: '#7fe0ff', gold: '#f5c04a' };
+const ARC_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+const ARC_MINUS = '−'; // a proper minus sign for the comets (the answer box takes either)
+const ARC_TIER_ROCKS = ['times table', 'division', 'missing number', 'big mental maths'];
+const ARC_TONES = [['#b3a596', '#6e6157', '#2b2420'], ['#a7afbf', '#5f6674', '#252931'], ['#bba58d', '#776656', '#30271e'],
+  ['#ada8c2', '#625e78', '#26232f'], ['#b8a39f', '#73605c', '#2e2422']];
+const ARC_SPECIAL = { gold: ['#fff4b8', '#eeb02c', '#7a4f00'], ice: ['#ffffff', '#a3e6ff', '#2c6c9c'], boss: ['#e0895c', '#7d3424', '#2a0f0a'] };
+
+/* ---------------- small helpers ---------------- */
+const arcRi = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const arcGcd = (a, b) => (b ? arcGcd(b, a % b) : Math.abs(a));
+const arcLcm = (a, b) => (a / arcGcd(a, b)) * b;
+const arcNum = (x) => { const v = Math.round(x * 1e6) / 1e6; return String(v === 0 ? 0 : v); }; // the answer, as text
+const arcSn = (n) => (n < 0 ? ARC_MINUS + arcNum(-n) : arcNum(n));    // a number to show on a comet
+const arcPn = (n) => (n < 0 ? `(${arcSn(n)})` : arcNum(n));         // the same, in brackets when negative
+const arcShow = (a) => String(a).replace(/^-/, ARC_MINUS);
+const arcFmt = (n) => Number(n || 0).toLocaleString('en-NZ');
+const arcSt = () => (S.arcade = S.arcade || {});
+const arcLevel = () => levelOf(xpTotal()).level;
+const arcMult = (n) => (n >= 20 ? 4 : n >= 10 ? 3 : n >= 5 ? 2 : 1);
+const arcAcc = (g) => g.hits / Math.max(1, g.hits + g.wrong + g.lost);
+const arcXpToday = (st = S) => (st.log || []).filter((x) => x.kind === 'arcade' && x.date === today()).reduce((s, x) => s + (x.xp || 0), 0);
+const arcXpFor = (L) => levelStart(L); // where level L starts (00-core.js)
+function arcRGB(s) {
+  let h = String(s || '').trim().replace('#', '');
+  if (/^[0-9a-f]{3}$/i.test(h)) h = h.split('').map((c) => c + c).join('');
+  if (!/^[0-9a-f]{6}$/i.test(h)) return [138, 125, 255];
+  const n = parseInt(h, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+const arcMix = (c, d, t) => c.map((v, i) => Math.round(v + (d[i] - v) * t));
+const arcRgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const ARC_PATHS = {};
+const arcPath = (d) => ARC_PATHS[d] || (ARC_PATHS[d] = new Path2D(d));
+
+// the gear she has: a choice she made that is still unlocked, otherwise the starter ship and laser
+function arcOwned(kind, id, lvl) {
+  const it = ARC_GEAR.find((x) => x.kind === kind && x.id === id);
+  return it && it.level <= lvl ? id : kind === 'ship' ? 'scout' : 'beam';
+}
+// her best game, from S.arcade and her log (so a best survives even if one copy of the progress loses the other)
+function arcadeBest(st = S, skip) {
+  if (!st) return null;
+  const a = st.arcade || {};
+  let b = a.best && typeof a.best.score === 'number' ? { score: a.best.score, wave: a.best.wave || 1 } : null;
+  for (const x of st.log || []) if (x.kind === 'arcade' && x.id !== skip && (!b || (x.score || 0) > b.score)) b = { score: x.score || 0, wave: x.wave || 1 };
+  return b;
+}
+// her question level, 0 to 3: what S.arcade says, or what her games in the log have earned if that is higher
+function arcRank(st = S) {
+  const a = st.arcade || {};
+  const won = (st.log || []).filter((x) => x.kind === 'arcade' && (x.wave || 0) >= 4
+    && (x.hits || 0) / Math.max(1, (x.hits || 0) + (x.wrong || 0) + (x.missed || []).length) >= 0.85).length;
+  return Math.min(3, Math.max(a.rank || 0, won));
+}
+function arcNextLine(lvl) {
+  const nx = ARC_GEAR.filter((x) => x.level > lvl).sort((a, b) => a.level - b.level)[0];
+  if (!nx) return 'Every ship and laser is yours. Legend.';
+  return `Next unlock: Level ${nx.level}, ${esc(nx.name)}, ${Math.max(1, arcXpFor(nx.level) - xpTotal())} XP to go. Lessons get you there fastest.`;
+}
+
+/* ---------------- the questions ---------------- */
+// Tiers she climbs: 0 times tables, 1 division (both from her chosen tables, tricky facts more often, and both update
+// her facts like the times tables game), 2 missing numbers, 3 bigger mental maths. A game mixes about 45% from her
+// newest tier, 35% from the tiers below and 20% from the maths lessons she has learnt (any share with nothing in it goes
+// to her newest tier). Every answer is worked out here, never written by hand.
+function arcFact(op) {
+  const tabs = S.profile.tables && S.profile.tables.length ? S.profile.tables : [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+  let pool = COURSE.facts.filter((f) => f.op === op && tabs.includes(f.t));
+  if (!pool.length) pool = COURSE.facts.filter((f) => f.op === op && f.t >= 2);
+  let tot = 0;
+  const w = pool.map((f) => (tot += factWeight(f)));
+  const r = Math.random() * tot;
+  return pool[w.findIndex((x) => x > r)] || pool[0];
+}
+function arcTierQ(tier) {
+  if (tier <= 0) { const f = arcFact('x'); return { q: f.q, a: String(f.a), k: f.k }; }
+  if (tier === 1) { const f = arcFact('d'); return { q: f.q, a: String(f.a), k: f.k }; }
+  if (tier === 2) {
+    const f = arcFact('x'), a = f.t, b = Number(f.k.split('x')[1]), c = a * b;
+    return pick([{ q: `? × ${b} = ${c}`, a: String(a) }, { q: `${a} × ? = ${c}`, a: String(b) },
+      { q: `${c} ÷ ? = ${b}`, a: String(a) }, { q: `? ÷ ${a} = ${b}`, a: String(c) }]);
+  }
+  const f = arcRi(0, 4);
+  if (f === 0) { let n; do { n = arcRi(13, 99); } while (n % 10 === 0); return { q: `Double ${n}`, a: arcNum(2 * n) }; }
+  if (f === 1) { let n; do { n = 2 * arcRi(12, 99); } while (n % 10 === 0); return { q: `Half of ${n}`, a: arcNum(n / 2) }; }
+  if (f === 2) { const a = pick([15, 25, 50, 20, 30, 40, 60]), b = arcRi(2, 9); return { q: `${a} × ${b}`, a: arcNum(a * b) }; }
+  if (f === 3) { const p = pick([10, 100]), n = arcRi(2, 99); return { q: `${n} × ${p}`, a: arcNum(n * p) }; }
+  const p = pick([10, 100]), n = arcRi(2, 99) * p;
+  return { q: `${n} ÷ ${p}`, a: arcNum(n / p) };
+}
+// questions from her lessons, only once the lesson is learnt (done, or known at the starting point). Short labels,
+// a line break where a label would make a very wide comet. m is what shows when one gets through.
+const ARC_TOPICS = {
+  M01: () => { // adding and subtracting negative numbers
+    const f = arcRi(0, 3), M = ` ${ARC_MINUS} `;
+    if (f === 0) { const a = -arcRi(2, 12), b = arcRi(2, 15); return { q: `${arcSn(a)} + ${b}`, a: arcNum(a + b) }; }
+    if (f === 1) { const a = arcRi(1, 12), b = arcRi(a + 1, a + 12); return { q: `${a}${M}${b}`, a: arcNum(a - b) }; }
+    if (f === 2) { const a = arcRi(-9, 12) || 5, b = -arcRi(2, 12); return { q: `${arcSn(a)} + ${arcPn(b)}`, a: arcNum(a + b) }; }
+    const a = arcRi(-12, 9) || -4, b = -arcRi(2, 12);
+    return { q: `${arcSn(a)}${M}${arcPn(b)}`, a: arcNum(a - b) };
+  },
+  M02: () => { // multiplying and dividing negative numbers
+    const x = arcRi(2, 9), y = arcRi(2, 9), sx = pick([1, -1]), sy = sx > 0 ? -1 : pick([1, -1]);
+    const p = sx * x, d = sy * y;
+    if (Math.random() < 0.55) return { q: `${arcSn(p)} × ${arcPn(d)}`, a: arcNum(p * d) };
+    return { q: `${arcSn(p * d)} ÷ ${arcPn(d)}`, a: arcNum(p) };
+  },
+  M03: () => { // the order of operations
+    const f = arcRi(0, 3), a = arcRi(2, 12), b = arcRi(2, 9), c = arcRi(2, 9);
+    if (f === 0) return { q: `${a} + ${b} × ${c}`, a: arcNum(a + b * c) };
+    if (f === 1) return { q: `(${a} + ${b}) × ${c}`, a: arcNum((a + b) * c) };
+    if (f === 2) { const n = b * c + arcRi(1, 20); return { q: `${n} ${ARC_MINUS} ${b} × ${c}`, a: arcNum(n - b * c) }; }
+    const k = arcRi(2, 9);
+    return { q: `${a} + ${b * k} ÷ ${b}`, a: arcNum(a + k) };
+  },
+  M04: () => { // squares, cubes and roots
+    const f = arcRi(0, 3);
+    if (f === 0) { const n = arcRi(2, 15); return { q: `${n}²`, a: arcNum(n * n) }; }
+    if (f === 1) { const n = pick([2, 3, 4, 5, 10]); return { q: `${n}³`, a: arcNum(n ** 3) }; }
+    if (f === 2) { const n = arcRi(2, 15); return { q: `√${n * n}`, a: arcNum(n) }; }
+    const n = pick([2, 3, 4, 5, 10]);
+    return { q: `∛${n ** 3}`, a: arcNum(n) };
+  },
+  M05: () => { // multiplying and dividing by 10, 100 and 1000
+    const p = pick([10, 100, 1000]);
+    if (Math.random() < 0.5) { const t = arcRi(1, 99) / pick([10, 100]); return { q: `${arcNum(t)} × ${p}`, a: arcNum(t * p) }; }
+    const n = arcRi(2, 999);
+    return { q: `${n} ÷ ${p}`, a: arcNum(n / p) };
+  },
+  M07: () => { // HCF and LCM
+    if (Math.random() < 0.5) {
+      const h = arcRi(2, 9);
+      let m = 2, n = 3;
+      for (let i = 0; i < 30; i++) { const x = arcRi(1, 6), y = arcRi(1, 6); if (x !== y && arcGcd(x, y) === 1) { m = x; n = y; break; } }
+      return { q: `HCF of ${h * m} and ${h * n}`, a: arcNum(h) };
+    }
+    let a = 4, b = 6;
+    for (let i = 0; i < 30; i++) { const x = arcRi(2, 12), y = arcRi(2, 12); if (x !== y && x % y && y % x && arcLcm(x, y) <= 72) { a = x; b = y; break; } }
+    return { q: `LCM of ${a} and ${b}`, a: arcNum(arcLcm(a, b)) };
+  },
+  M09: () => { // fractions, decimals and percentages
+    const fr = [[1, 2], [1, 4], [3, 4], [1, 5], [2, 5], [3, 5], [4, 5], [1, 10], [3, 10], [7, 10], [9, 10], [1, 20], [3, 20], [1, 25], [1, 50]];
+    const f = arcRi(0, 3);
+    if (f === 0) { const [n, d] = pick(fr), v = arcNum((100 * n) / d); return { q: `${n}/${d} as a %`, a: v, m: `${n}/${d} = ${v}%` }; }
+    if (f === 1) { const p = arcRi(1, 99), d = arcNum(p / 100); return { q: `${d} as a %`, a: arcNum(p), m: `${d} = ${p}%` }; }
+    if (f === 2) { const p = arcRi(1, 99), d = arcNum(p / 100); return { q: `${p}% as a decimal`, a: d, m: `${p}% = ${d}` }; }
+    const [n, d] = pick(fr), v = arcNum(n / d);
+    return { q: `${n}/${d} as a decimal`, a: v, m: `${n}/${d} = ${v}` };
+  },
+  M12: () => { // a fraction of an amount
+    let n = 3, d = 4;
+    for (let i = 0; i < 30; i++) { const y = arcRi(2, 10), x = arcRi(1, y - 1); if (arcGcd(x, y) === 1) { n = x; d = y; break; } }
+    const k = arcRi(2, 12);
+    return { q: `${n}/${d} of ${d * k}`, a: arcNum(n * k) };
+  },
+  M14: () => { // adding and subtracting decimals
+    const dp = () => { let v; do { v = arcRi(11, 99); } while (v % 10 === 0); return v; };
+    const a = dp(), b = dp();
+    if (Math.random() < 0.5) return { q: `${arcNum(a / 10)} + ${arcNum(b / 10)}`, a: arcNum((a + b) / 10) };
+    const [x, y] = a >= b ? [a, b] : [b, a];
+    return { q: `${arcNum(x / 10)} ${ARC_MINUS} ${arcNum(y / 10)}`, a: arcNum((x - y) / 10) };
+  },
+  M15: () => { // multiplying and dividing decimals by whole numbers
+    const k = arcRi(2, 9);
+    let a; do { a = arcRi(2, 99); } while (a % 10 === 0);
+    if (Math.random() < 0.5) return { q: `${arcNum(a / 10)} × ${k}`, a: arcNum((a * k) / 10) };
+    let q; do { q = arcRi(2, 40); } while (q % 10 === 0);
+    return { q: `${arcNum((q * k) / 10)} ÷ ${k}`, a: arcNum(q / 10) };
+  },
+  M17: () => { // percentages of amounts
+    const p = pick([10, 20, 25, 50, 5, 75, 30, 40, 15, 1]), unit = 100 / arcGcd(p, 100);
+    const amt = unit * arcRi(1, Math.max(1, Math.floor(240 / unit)));
+    return { q: `${p}% of ${amt}`, a: arcNum((p * amt) / 100) };
+  },
+  M23: () => { // solving equations
+    const x = arcRi(2, 12), f = arcRi(0, 3);
+    let q;
+    if (f === 0) { const b = arcRi(2, 20); q = `x + ${b} = ${x + b}`; }
+    else if (f === 1) { const b = arcRi(1, x - 1); q = `x ${ARC_MINUS} ${b} = ${x - b}`; }
+    else if (f === 2) { const a = arcRi(2, 9); q = `${a}x = ${a * x}`; }
+    else { const a = arcRi(2, 6), b = arcRi(1, 15); q = `${a}x + ${b} = ${a * x + b}`; }
+    return { q, a: arcNum(x), m: `${q}, so x = ${x}` };
+  },
+  M25: () => { // angles on a line, around a point and in a quadrilateral
+    const f = arcRi(0, 2);
+    if (f === 0) { const a = arcRi(3, 33) * 5; return { q: `Straight line\n${a}° and ?`, a: arcNum(180 - a), m: `${a}° + ${180 - a}° = 180°` }; }
+    if (f === 1) {
+      const a = arcRi(6, 18) * 10, b = arcRi(4, 26 - a / 10) * 10, c = 360 - a - b;
+      return { q: `Around a point\n${a}°, ${b}°, ?`, a: arcNum(c), m: `${a}° + ${b}° + ${c}° = 360°` };
+    }
+    const a = arcRi(60, 120), b = arcRi(60, 120), c = arcRi(60, 110), d = 360 - a - b - c;
+    return { q: `Quadrilateral\n${a}°, ${b}°, ${c}°, ?`, a: arcNum(d), m: `${a}° + ${b}° + ${c}° + ${d}° = 360°` };
+  },
+  M29: () => { // the next term of a sequence
+    const d = pick([2, 3, 4, 5, 6, 7, 8, 9, 11, 12, -2, -3, -4, -5, -6]);
+    const s = d > 0 ? arcRi(1, 30) : arcRi(-d * 5 + 2, 80);
+    const t = [0, 1, 2, 3].map((i) => s + i * d), nx = s + 4 * d;
+    return { q: `${t.join(', ')}, ?`, a: arcNum(nx), m: `${t.join(', ')}, ${nx}` };
+  },
+  M31: () => { // function machines
+    const x = arcRi(2, 12), m = arcRi(2, 6), c = arcRi(1, 15), add = x * m - c < 1 || Math.random() < 0.6;
+    const out = add ? x * m + c : x * m - c, op = add ? `+${c}` : `${ARC_MINUS}${c}`;
+    return { q: `${x} → ×${m} → ${op} → ?`, a: arcNum(out), m: `${x} → ×${m} → ${op} → ${out}` };
+  },
+  M35: () => { // areas of rectangles and triangles
+    if (Math.random() < 0.5) { const a = arcRi(3, 15), b = arcRi(2, 12); return { q: `Rectangle area\n${a} by ${b}`, a: arcNum(a * b), m: `${a} × ${b} = ${a * b}` }; }
+    const b = arcRi(2, 12) * 2, h = arcRi(2, 12);
+    return { q: `Triangle area\nbase ${b}, height ${h}`, a: arcNum((b * h) / 2), m: `½ × ${b} × ${h} = ${(b * h) / 2}` };
+  },
+  M37: () => { // volume of cuboids
+    const a = arcRi(2, 10), b = arcRi(2, 6), c = arcRi(2, 5);
+    return { q: `Cuboid volume\n${a} × ${b} × ${c}`, a: arcNum(a * b * c), m: `${a} × ${b} × ${c} = ${a * b * c}` };
+  },
+  M40: () => { // sharing in a ratio
+    let p = 2, q = 3;
+    for (let i = 0; i < 30; i++) { const x = arcRi(1, 5), y = arcRi(1, 5); if (x !== y && arcGcd(x, y) === 1) { p = x; q = y; break; } }
+    const k = arcRi(2, 10), tot = (p + q) * k, big = Math.random() < 0.5;
+    return { q: `Share ${tot} in ${p}:${q}\n${big ? 'bigger' : 'smaller'} share?`, a: arcNum((big ? Math.max(p, q) : Math.min(p, q)) * k), m: `${tot} in ${p}:${q} is ${p * k} and ${q * k}` };
+  },
+};
+// a question ready for a comet: answer text checked, label lines, and what shows if it gets through
+function arcFill(q) {
+  if (!q || !/^-?\d+(\.\d+)?$/.test(String(q.a))) return null;
+  q.a = String(q.a);
+  q.lines = String(q.q).split('\n');
+  if (!q.m) { const flat = q.lines.join(' '), shown = arcShow(q.a); q.m = flat.includes('?') ? flat.replace('?', shown) : `${flat} = ${shown}`; }
+  return q;
+}
+function arcMixQ(g) {
+  const r = g.rank, wNew = r === 0 ? 0.8 : 0.45, wLow = r > 0 ? 0.35 : 0, wLes = g.topics.length ? 0.2 : 0;
+  let x = Math.random() * (wNew + wLow + wLes);
+  if ((x -= wNew) < 0) return arcTierQ(r);
+  if ((x -= wLow) < 0) return arcTierQ(arcRi(0, r - 1));
+  return ARC_TOPICS[pick(g.topics)]();
+}
+// another comet on screen whose answer starts the same way would stop the laser firing by itself, so avoid that
+function arcClash(g, q, again) {
+  if (!again && g.recent.includes(q.q)) return true;
+  return g.rocks.some((r) => !r.gone && !r.dying && (r.a.startsWith(q.a) || q.a.startsWith(r.a)));
+}
+function arcPickQ(g, tier) {
+  // one that got through comes back a few comets later
+  if (tier == null && g.again.length && g.again[0].due <= g.spawned && Math.random() < 0.6 && !arcClash(g, g.again[0], true)) return g.again.shift();
+  let q = null;
+  for (let i = 0; i < 8; i++) {
+    let c = null;
+    try { c = arcFill(tier == null ? arcMixQ(g) : arcTierQ(tier)); } catch (e) { c = null; }
+    if (!c) continue;
+    q = c;
+    if (!arcClash(g, q)) break;
+  }
+  if (!q) q = arcFill(arcTierQ(0));
+  g.recent.push(q.q);
+  if (g.recent.length > 12) g.recent.shift();
+  return q;
+}
+
+/* ---------------- sound: a small synth, made on the Launch click ---------------- */
+let arcAC = null, arcNoiseBuf = null;
+function arcAudioOn() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!arcAC) arcAC = new AC();
+    if (arcAC.state === 'suspended') arcAC.resume().catch(() => {});
+  } catch (e) { arcAC = null; }
+}
+function arcNoise(ac) {
+  if (arcNoiseBuf && arcNoiseBuf.sampleRate === ac.sampleRate) return arcNoiseBuf;
+  const b = ac.createBuffer(1, ac.sampleRate, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return (arcNoiseBuf = b);
+}
+function arcSfx(name) {
+  const g = ARC;
+  if (!g || !arcAC || g.paused || arcAC.state !== 'running' || arcSt().mute) return;
+  try {
+    const ac = arcAC, t = ac.currentTime + 0.01;
+    if (!g.mix) { g.mix = ac.createGain(); g.mix.gain.value = 0.55; g.mix.connect(ac.destination); }
+    const out = g.mix;
+    const tone = (type, f0, f1, dur, vol, at = 0) => {
+      const o = ac.createOscillator(), v = ac.createGain(), s = t + at;
+      o.type = type; o.frequency.setValueAtTime(f0, s); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), s + dur);
+      v.gain.setValueAtTime(0.0001, s); v.gain.exponentialRampToValueAtTime(vol, s + 0.012); v.gain.exponentialRampToValueAtTime(0.0001, s + dur);
+      o.connect(v); v.connect(out); o.start(s); o.stop(s + dur + 0.05);
+    };
+    const hiss = (dur, vol, f0, f1, at = 0) => {
+      const n = ac.createBufferSource(), fl = ac.createBiquadFilter(), v = ac.createGain(), s = t + at;
+      n.buffer = arcNoise(ac); fl.type = 'lowpass';
+      fl.frequency.setValueAtTime(f0, s); fl.frequency.exponentialRampToValueAtTime(Math.max(30, f1), s + dur);
+      v.gain.setValueAtTime(vol, s); v.gain.exponentialRampToValueAtTime(0.0001, s + dur);
+      n.connect(fl); fl.connect(v); v.connect(out); n.start(s); n.stop(s + dur + 0.05);
+    };
+    const notes = (fs, type, step, dur, vol) => fs.forEach((f, i) => tone(type, f, f, dur, vol, i * step));
+    switch (name) {
+      case 'laser':
+        if (g.laser === 'twin') { tone('sawtooth', 1500, 260, 0.12, 0.05); tone('sawtooth', 1320, 230, 0.12, 0.05, 0.02); }
+        else if (g.laser === 'plasma') { tone('sine', 560, 80, 0.22, 0.2); tone('square', 1900, 500, 0.07, 0.03); }
+        else if (g.laser === 'rainbow') { tone('triangle', 800, 2000, 0.07, 0.09); tone('triangle', 2000, 500, 0.12, 0.07, 0.06); }
+        else tone('square', 1400, 220, 0.13, 0.06);
+        break;
+      case 'boom': hiss(0.45, 0.35, 2600, 120); tone('sine', 150, 45, 0.3, 0.22); break;
+      case 'big': hiss(1.3, 0.5, 3200, 60); tone('sine', 95, 30, 1.1, 0.4); hiss(0.8, 0.25, 1600, 80, 0.25); break;
+      case 'thud': tone('sine', 120, 38, 0.38, 0.45); hiss(0.25, 0.22, 700, 80); break;
+      case 'wave': notes([523.25, 659.25, 783.99, 1046.5], 'triangle', 0.09, 0.16, 0.09); break;
+      case 'gold': notes([1046.5, 1318.5, 1568, 2093], 'sine', 0.06, 0.14, 0.07); break;
+      case 'ice': notes([1760, 2349.3, 1975.5, 2637], 'triangle', 0.07, 0.3, 0.05); break;
+      case 'wrong': tone('square', 180, 120, 0.1, 0.035); break;
+      case 'over': tone('sawtooth', 640, 60, 1.4, 0.12); tone('square', 320, 40, 1.4, 0.05, 0.05); hiss(1.2, 0.3, 2000, 60); break;
+      case 'siren': {
+        const o = ac.createOscillator(), fl = ac.createBiquadFilter(), v = ac.createGain();
+        o.type = 'sawtooth'; fl.type = 'lowpass'; fl.frequency.value = 1600;
+        o.frequency.setValueAtTime(520, t);
+        for (let i = 1; i <= 6; i++) o.frequency.linearRampToValueAtTime(i % 2 ? 820 : 520, t + i * 0.32);
+        v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(0.07, t + 0.05);
+        v.gain.setValueAtTime(0.07, t + 1.8); v.gain.exponentialRampToValueAtTime(0.0001, t + 2);
+        o.connect(fl); fl.connect(v); v.connect(out); o.start(t); o.stop(t + 2.05);
+        break;
+      }
+    }
+  } catch (e) { /* sound is a bonus, never a reason to stop the game */ }
+}
+
+/* ---------------- starting, pausing and stopping ---------------- */
+function startArcade() {
+  if (ARC && ARC.state === 'play') { if (currentPage() !== 'arcade') location.hash = '#/arcade'; return; } // a double tap on Launch
+  if (ARC) stopArcade(); // the game-over screen of the last game
+  arcAudioOn();
+  const a = arcSt(), lvl = arcLevel(), rank = arcRank();
+  const g = {
+    id: 'arc-' + uid(), state: 'play', paused: false, t: 0,
+    lvl, rank, bossTier: Math.min(3, rank + 1), topics: Object.keys(ARC_TOPICS).filter((id) => isLearnt(id)),
+    ship: arcOwned('ship', a.ship, lvl), laser: arcOwned('laser', a.laser, lvl),
+    trail: lvl >= 18 ? 'rainbow' : lvl >= 4 ? 'comet' : 'none',
+    maxShields: 3 + (lvl >= 7 ? 1 : 0) + (lvl >= 14 ? 1 : 0), bombReady: lvl >= 11,
+    wave: 1, speed: 1, toSpawn: 0, spawnT: 0, gap: 5, fall: 18, bossIn: 0, between: 2.4, waveLost: 0, spawned: 0,
+    score: 0, hits: 0, wrong: 0, lost: 0, streak: 0, lastMult: 1, missed: [], again: [], recent: [],
+    rocks: [], shots: [], parts: [], pops: [], ripples: [],
+    slowT: 0, shake: 0, flash: null, banner: null, ang: 0, aim: 0, aimHold: 0, bob: 0, starT: 0, trailAcc: 0,
+    timers: [], raf: 0, last: 0, calm: !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches),
+    stars: arcStars(),
+  };
+  g.shields = g.maxShields;
+  arcBanner(g, 'Wave 1', 'Type the answer to fire', 2.4);
+  ARC = g;
+  arcListen(g, true);
+  if (currentPage() === 'arcade') { window.scrollTo(0, 0); renderArcade(); } else location.hash = '#/arcade';
+}
+function arcListen(g, on) {
+  if (on) g.on = {
+    key: guard(arcKey),
+    vis: () => { if (document.hidden) arcPause('hidden'); },
+    blur: () => arcPause('blur'),
+    size: () => {
+      if (g.sizeRaf) cancelAnimationFrame(g.sizeRaf);
+      g.sizeRaf = requestAnimationFrame(() => { g.sizeRaf = 0; if (ARC === g && g.cv && g.cv.isConnected) { arcSize(g); arcDraw(g); } });
+    },
+    // the tab closing mid-game still keeps the game's XP
+    hide: () => { if (ARC === g && g.state === 'play' && g.hits > 0) arcFinish(g); },
+  };
+  if (!g.on) return;
+  const f = on ? 'addEventListener' : 'removeEventListener';
+  document[f]('keydown', g.on.key, true);
+  document[f]('visibilitychange', g.on.vis);
+  window[f]('blur', g.on.blur);
+  window[f]('resize', g.on.size);
+  window[f]('pagehide', g.on.hide);
+}
+function stopArcade() {
+  const g = ARC;
+  if (!g) return;
+  if (S && g.state === 'play' && g.hits > 0) arcFinish(g); // left mid-game: it still counts, quietly
+  g.state = 'gone';
+  if (g.raf) cancelAnimationFrame(g.raf);
+  if (g.sizeRaf) cancelAnimationFrame(g.sizeRaf);
+  g.raf = 0;
+  g.timers.forEach(clearTimeout);
+  arcListen(g, false);
+  if (g.mix) { try { g.mix.disconnect(); } catch (e) { /* already gone */ } g.mix = null; }
+  if (arcAC && arcAC.state === 'running') arcAC.suspend().catch(() => {});
+  document.body.classList.remove('arc-on');
+  ARC = null;
+}
+function arcPause(why) {
+  const g = ARC;
+  if (!g || g.state !== 'play' || g.paused) return;
+  g.paused = why || 'button';
+  if (g.raf) { cancelAnimationFrame(g.raf); g.raf = 0; }
+  if (g.el && g.el.pause) g.el.pause.hidden = false;
+  if (arcAC && arcAC.state === 'running') arcAC.suspend().catch(() => {});
+  if (g.cv && g.cv.isConnected) arcDraw(g); // a still picture behind the pause screen
+}
+function arcResume() {
+  const g = ARC;
+  if (!g || !g.paused || g.state !== 'play') return;
+  g.paused = false;
+  if (g.el && g.el.pause) g.el.pause.hidden = true;
+  arcAudioOn();
+  arcRun(g);
+  arcFocus(g);
+}
+function arcQuit(el) {
+  const g = ARC;
+  if (!g || g.state !== 'play') { location.hash = '#/games'; return; }
+  if (!armed(el, 'Tap again to stop')) { arcPause('stop'); return; }
+  if (g.hits > 0) arcGameOver(g, 'stopped');
+  else location.hash = '#/games';
+}
+function arcBomb() {
+  const g = ARC;
+  if (!g || g.state !== 'play' || g.paused || !g.bombReady) return;
+  g.bombReady = false;
+  for (const rk of g.rocks) {
+    if (rk.dying || rk.gone) continue;
+    const x = rk.x * g.w, y = arcRockY(g, rk);
+    if (rk.kind === 'boss') { rk.p = Math.max(0, rk.p - 0.35); arcBoom(g, x, y, 'chip', { r: 40 }); continue; } // the giant comet is only knocked back
+    rk.gone = true;
+    arcBoom(g, x, y, rk.kind, rk);
+  }
+  g.shake = Math.max(g.shake, 16);
+  g.flash = { t: 0.5, max: 0.5, c: [255, 255, 255] };
+  arcBanner(g, 'Star bomb!', '', 1.4);
+  arcSfx('big');
+  if (g.inp) g.inp.value = '';
+}
+// the game ends: by losing the last shield, or her Stop
+function arcGameOver(g, why) {
+  if (g.state !== 'play') return;
+  g.state = 'over'; g.overT = 0; g.why = why;
+  if (g.paused) { g.paused = false; if (g.el && g.el.pause) g.el.pause.hidden = true; }
+  if (g.inp) { g.inp.value = ''; g.inp.disabled = true; }
+  arcFinish(g);
+  if (why === 'stopped') { arcShowOver(g); return; }
+  for (const rk of g.rocks) if (!rk.gone && !rk.dying) { rk.gone = true; arcBoom(g, rk.x * g.w, arcRockY(g, rk), rk.kind, rk); }
+  arcBoom(g, g.w / 2, g.shipY, 'boss', { r: 44 });
+  g.shipGone = true; g.shake = 20;
+  arcBanner(g, 'Shields down', '', 2);
+  arcSfx('over'); // the frame loop runs on for the explosion, then arcShowOver() takes over
+}
+function arcShowOver(g) {
+  g.overShown = true;
+  if (g.raf) { cancelAnimationFrame(g.raf); g.raf = 0; }
+  if (ARC !== g) return;
+  if (currentPage() === 'arcade') { renderArcade(); window.scrollTo(0, 0); }
+  if (g.newBest || g.goal) confetti();
+}
+// records the game: XP (2 a hit, 40 a game, 80 a day), her best, the question level and the daily goal. Run again
+// for the same game (the tab closed, then came back), it updates the same log entry.
+function arcFinish(g) {
+  const t = today(), a = arcSt();
+  const others = (S.log || []).filter((x) => x.kind === 'arcade' && x.date === t && x.id !== g.id).reduce((s, x) => s + (x.xp || 0), 0);
+  const raw = 2 * g.hits, left = Math.max(0, 80 - others);
+  g.xp = Math.min(raw, 40, left);
+  g.capped = raw > g.xp ? (left < Math.min(raw, 40) ? 'day' : 'game') : '';
+  if (!g.recorded) g.prevBest = arcadeBest(S, g.id);
+  g.newBest = g.score > 0 && (!g.prevBest || g.score > g.prevBest.score);
+  if (!g.promoted && g.rank < 3 && g.wave >= 4 && arcAcc(g) >= 0.85) { g.promoted = true; g.rankUp = g.rank + 1; a.rank = Math.max(a.rank || 0, g.rankUp); }
+  if (g.newBest) a.best = { score: g.score, wave: g.wave, t: Date.now() };
+  if (!g.recorded) a.games = (a.games || 0) + 1;
+  const rec = { id: g.id, t: Date.now(), date: t, kind: 'arcade', xp: g.xp, score: g.score, wave: g.wave, hits: g.hits, wrong: g.wrong,
+    secs: Math.round(g.t), missed: g.missed.slice(0, 12), best: g.newBest || undefined };
+  const i = S.log.findIndex((x) => x.id === g.id);
+  if (i >= 0) S.log[i] = rec; else S.log.push(rec);
+  if (xpOn(t) >= GOAL && !logRec('goal-' + t)) { S.log.push({ id: 'goal-' + t, t: Date.now(), date: t, kind: 'goal', xp: XP.goal }); g.goal = true; }
+  g.recorded = true;
+  save();
+}
+
+/* ---------------- typing answers ---------------- */
+function arcClean(v) { return String(v || '').replace(/−/g, '-').replace(/[^0-9.\-]/g, '').replace(/^(-?)\./, '$10.'); }
+// comets she can see (one still above the top could not be read yet)
+const arcTargets = (g) => g.rocks.filter((r) => !r.dying && !r.gone && arcRockY(g, r) + r.r > 4);
+const arcLowest = (g, list) => list.reduce((b, r) => (arcRockY(g, r) + r.r > arcRockY(g, b) + b.r ? r : b));
+// fires by itself once the box holds a comet's whole answer and no other comet's answer is longer and starts the same
+function arcTyped(g) {
+  if (ARC !== g || g.state !== 'play' || g.paused || g.bad || !g.inp) return;
+  const inp = g.inp, v = arcClean(inp.value);
+  if (v !== inp.value) inp.value = v;
+  if (!v) return;
+  const tg = arcTargets(g);
+  if (!tg.length) { inp.value = ''; return; } // nothing to aim at yet: no harm done
+  if (!tg.some((r) => r.a.startsWith(v))) { arcWrong(g); return; }
+  const exact = tg.filter((r) => r.a === v);
+  if (exact.length && !tg.some((r) => r.a.length > v.length && r.a.startsWith(v))) arcShoot(g, arcLowest(g, exact));
+}
+function arcEnter(g) {
+  if (g.state !== 'play' || g.paused || g.bad || !g.inp) return;
+  const v = arcClean(g.inp.value);
+  if (!v) return;
+  const tg = arcTargets(g), exact = tg.filter((r) => r.a === v);
+  if (exact.length) arcShoot(g, arcLowest(g, exact));
+  else if (tg.length) arcWrong(g);
+  else g.inp.value = '';
+}
+function arcWrong(g) {
+  g.wrong++; g.streak = 0; g.lastMult = 1;
+  g.flash = { t: 0.22, max: 0.22, c: [255, 80, 80] };
+  arcSfx('wrong');
+  g.bad = true;
+  if (g.inp) g.inp.classList.add('bad');
+  g.timers.push(setTimeout(() => {
+    if (ARC !== g) return;
+    g.bad = false;
+    if (g.inp) { g.inp.classList.remove('bad'); g.inp.value = ''; }
+  }, 260));
+}
+// a comet left (shot or through the shields): what she was typing may have been for it
+function arcRecheck(g) {
+  if (!g.inp || !g.inp.value || g.bad) return;
+  const v = arcClean(g.inp.value);
+  if (!arcTargets(g).some((r) => r.a.startsWith(v))) g.inp.value = '';
+}
+function arcKey(ev) {
+  const g = ARC;
+  if (!g || g.state !== 'play' || !g.inp || !g.inp.isConnected || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const k = ev.key, tg = ev.target;
+  if (g.paused) {
+    if (['Shift', 'Control', 'Alt', 'Meta', 'Tab', 'CapsLock', 'Fn', 'Dead', 'Unidentified'].includes(k)) return;
+    if ((k === 'Enter' || k === ' ') && tg && /^(BUTTON|A)$/.test(tg.tagName)) return; // the button she is on does its own job
+    ev.preventDefault(); ev.stopPropagation();
+    arcResume();
+    return;
+  }
+  if (k === 'Escape' || k === 'p' || k === 'P') { ev.preventDefault(); ev.stopPropagation(); arcPause('key'); return; }
+  if (k === ' ' || k === 'Spacebar') { ev.preventDefault(); arcBomb(); return; }
+  if (k === 'Enter') { if (tg === g.inp) { ev.preventDefault(); ev.stopPropagation(); arcEnter(g); } return; }
+  if (tg !== g.inp && /^[0-9.\-−]$/.test(k)) arcFocus(g); // the key then lands in the answer box
+}
+function arcFocus(g) {
+  if (!g || !g.inp || g.inp.disabled || !g.inp.isConnected) return;
+  try { g.inp.focus({ preventScroll: true }); } catch (e) { g.inp.focus(); }
+}
+
+/* ---------------- the game: comets, shots and scoring ---------------- */
+const arcBanner = (g, title, sub, dur) => { g.banner = { title, sub, t: 0, dur: dur || 2.2 }; };
+const arcPop = (g, x, y, txt, c, px, life) => { g.pops.push({ x, y, txt, c: c || '#fff', px: px || 18, t: 0, life: life || 0.9, rise: 36 }); };
+const arcDomeY = (g, x) => { const u = (x - g.dcx) / g.drx; return g.dcy - g.dry * Math.sqrt(Math.max(0, 1 - u * u)); };
+// a comet's height: p runs from 0 (just above the top) to 1 (touching the shield), so a resize keeps it in place
+function arcRockY(g, rk) { const y0 = -rk.r, end = arcDomeY(g, rk.x * g.w) - rk.r * 0.8; return y0 + (end - y0) * rk.p; }
+function arcShipPt(g, p) {
+  const sc = g.shipSc, ca = Math.cos(g.ang), sa = Math.sin(g.ang);
+  return [g.w / 2 + (p[0] * ca - p[1] * sa) * sc, g.shipY + g.bob + (p[0] * sa + p[1] * ca) * sc];
+}
+function arcSetQ(rk, q) { rk.q = q.q; rk.a = q.a; rk.k = q.k || ''; rk.m = q.m; rk.lines = q.lines; }
+function arcMakeRock(g, kind, q, parts) {
+  const boss = kind === 'boss', px = boss ? g.fontPx + 4 : g.fontPx, c = g.ctx;
+  c.font = `800 ${px}px ${ARC_FONT}`;
+  let tw = 0, nl = 1;
+  for (const p of parts || [q]) { nl = Math.max(nl, p.lines.length); for (const l of p.lines) tw = Math.max(tw, c.measureText(l).width); }
+  const th = nl * px * 1.12;
+  const r = Math.max(boss ? 76 : 30, tw / 2 + (boss ? 26 : 14), th / 2 + (boss ? 30 : 14)); // wide labels make wide comets
+  // the spot furthest from the comets still near the top
+  const m = Math.min(0.5, (r + 6) / g.w);
+  let x = 0.5, far = -Infinity;
+  for (let i = 0; i < 7; i++) {
+    const cx = m + Math.random() * (1 - 2 * m);
+    const d = g.rocks.filter((o) => !o.gone && o.p < 0.35).reduce((mn, o) => Math.min(mn, Math.abs(o.x - cx) * g.w - o.r - r), 1e9);
+    if (d > far) { far = d; x = cx; }
+  }
+  const n = arcRi(10, 13), shape = [];
+  for (let i = 0; i < n; i++) shape.push([(i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.3, 0.86 + Math.random() * 0.2]);
+  const craters = Array.from({ length: arcRi(2, boss ? 6 : 4) }, () => ({ a: Math.random() * 6.283, d: 0.2 + Math.random() * 0.45, s: 0.11 + Math.random() * 0.1 }));
+  const rk = { kind, x, p: 0, r, px, born: g.t, fall: boss ? 30 : g.fall, rot: Math.random() * 6.283, vr: (Math.random() - 0.5) * (boss ? 0.25 : 0.9),
+    shape, craters, tone: ARC_TONES[arcRi(0, ARC_TONES.length - 1)], parts: parts || null, part: 0, hitFlash: 0 };
+  arcSetQ(rk, q);
+  rk.sp = arcSprite(g, rk);
+  return rk;
+}
+// each comet is painted once onto its own little canvas, then turned as it falls
+function arcSprite(g, rk) {
+  const R = rk.r, size = Math.ceil(R * 2.5), d = g.dpr;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = Math.ceil(size * d);
+  const c = cv.getContext('2d');
+  c.scale(d, d); c.translate(size / 2, size / 2);
+  const pal = ARC_SPECIAL[rk.kind] || rk.tone;
+  c.beginPath();
+  rk.shape.forEach(([a, f], i) => { const x = Math.cos(a) * R * f, y = Math.sin(a) * R * f; if (i) c.lineTo(x, y); else c.moveTo(x, y); });
+  c.closePath();
+  const gr = c.createRadialGradient(-R * 0.35, -R * 0.4, R * 0.1, 0, 0, R * 1.15);
+  gr.addColorStop(0, pal[0]); gr.addColorStop(0.55, pal[1]); gr.addColorStop(1, pal[2]);
+  c.fillStyle = gr; c.fill();
+  c.lineWidth = 2; c.strokeStyle = 'rgba(0,0,0,.35)'; c.stroke();
+  c.save(); c.clip();
+  for (const k of rk.craters) {
+    const x = Math.cos(k.a) * R * k.d, y = Math.sin(k.a) * R * k.d, s = R * k.s;
+    c.beginPath(); c.arc(x, y, s, 0, 6.283); c.fillStyle = 'rgba(0,0,0,.3)'; c.fill();
+    c.beginPath(); c.arc(x + s * 0.2, y + s * 0.2, s * 0.72, 0, 6.283); c.fillStyle = 'rgba(255,255,255,.07)'; c.fill();
+    c.beginPath(); c.arc(x, y, s, 0.1, 1.5); c.strokeStyle = 'rgba(255,255,255,.2)'; c.lineWidth = 1.2; c.stroke();
+  }
+  if (rk.kind === 'boss') { // glowing cracks
+    c.strokeStyle = 'rgba(255,150,70,.9)'; c.lineWidth = 2.4; c.shadowColor = 'rgba(255,120,40,.9)'; c.shadowBlur = 8;
+    for (let i = 0; i < 6; i++) {
+      let a = Math.random() * 6.283, x = Math.cos(a) * R * 0.15, y = Math.sin(a) * R * 0.15;
+      c.beginPath(); c.moveTo(x, y);
+      for (let j = 0; j < 4; j++) { a += (Math.random() - 0.5) * 0.9; const st = R * (0.16 + Math.random() * 0.12); x += Math.cos(a) * st; y += Math.sin(a) * st; c.lineTo(x, y); }
+      c.stroke();
+    }
+  }
+  c.restore();
+  return { cv, s: size };
+}
+function arcSpawn(g, force) {
+  g.spawned++;
+  let kind = force || 'rock';
+  if (!force && g.spawned > 3) { if (Math.random() < 1 / 15) kind = 'gold'; else if (g.slowT <= 0 && Math.random() < 1 / 20) kind = 'ice'; }
+  let q, parts = null;
+  if (kind === 'boss') { parts = [0, 1, 2].map(() => arcPickQ(g, g.bossTier)); q = parts[0]; } else q = arcPickQ(g);
+  const rk = arcMakeRock(g, kind, q, parts);
+  g.rocks.push(rk);
+  const x = rk.x * g.w;
+  if (kind === 'boss') { arcSfx('siren'); arcBanner(g, 'Giant comet!', 'Three answers to smash it', 2.2); }
+  // the first gold and ice comet of a game say what they do, in a line that travels under the comet
+  const tip = (txt, c) => { arcPop(g, x, 0, txt, c, 16, 3.2); Object.assign(g.pops[g.pops.length - 1], { rk, rise: 0 }); };
+  if (kind === 'gold' && !g.seenGold) { g.seenGold = true; tip('Gold comet: a shield back!', '#ffe28a'); }
+  if (kind === 'ice' && !g.seenIce) { g.seenIce = true; tip('Ice comet: slows them all!', '#bfeaff'); }
+}
+function arcWave(g) {
+  const boss = g.wave % 5 === 0, n = Math.min(24, 6 + 2 * g.wave);
+  g.fall = Math.max(7, 18 - 1.1 * (g.speed - 1));
+  g.gap = Math.max(1.6, 5 - 0.35 * (g.speed - 1)) * (boss ? 1.6 : 1);
+  g.toSpawn = boss ? Math.ceil(n / 2) : n;
+  g.spawnT = boss ? 3.5 : 0.5;
+  g.bossIn = boss ? 0.8 : 0;
+  g.waveLost = 0;
+}
+function arcWaveDone(g) {
+  const clean = g.waveLost === 0, bonus = clean ? 50 * g.wave : 0;
+  if (clean) { g.score += bonus; arcPop(g, g.w / 2, g.h * 0.55, `Clean sweep +${arcFmt(bonus)}`, '#ffd166', 22, 2); }
+  if (g.waveLost < 2) g.speed++; // two shields lost in a wave: the next one stays at the same speed
+  g.wave++;
+  const boss = g.wave % 5 === 0;
+  g.between = boss ? 3.2 : 2.6;
+  arcBanner(g, `Wave ${g.wave}`, boss ? 'A giant comet is coming!' : g.waveLost >= 2 ? "Same speed again. You've got this." : 'Faster now', g.between);
+  arcSfx('wave');
+}
+function arcPlay(g, dt, slow) {
+  if (g.between > 0) {
+    g.between -= dt;
+    if (g.between <= 0) arcWave(g);
+  } else {
+    if (g.bossIn > 0) { g.bossIn -= dt; if (g.bossIn <= 0) arcSpawn(g, 'boss'); }
+    const live = g.rocks.filter((r) => !r.gone && !r.dying).length;
+    if (g.toSpawn > 0) {
+      g.spawnT -= dt * slow; // slow motion holds back new comets too
+      if (!live && g.bossIn <= 0) g.spawnT = Math.min(g.spawnT, 0.35); // nothing to shoot: bring the next one now
+      if (g.spawnT <= 0 && live < 7) { arcSpawn(g); g.toSpawn--; g.spawnT = g.gap; }
+    } else if (g.bossIn <= 0 && !g.rocks.some((r) => !r.gone)) arcWaveDone(g);
+  }
+  for (const rk of g.rocks) {
+    if (rk.gone) continue;
+    rk.rot += rk.vr * dt * slow;
+    if (rk.dying || g.state !== 'play') continue;
+    rk.p += (dt * slow) / rk.fall;
+    if (rk.p >= 1) arcLost(g, rk);
+  }
+}
+function arcShoot(g, rk) {
+  const x = rk.x * g.w, y = arcRockY(g, rk);
+  g.aim = Math.max(-1.2, Math.min(1.2, Math.atan2(x - g.w / 2, g.shipY - y)));
+  g.aimHold = 0.45;
+  g.ang += (g.aim - g.ang) * 0.6;
+  const travel = g.laser === 'plasma' ? 0.13 : 0.05;
+  g.shots.push({ rk, kind: g.laser, t: 0, hitAt: travel, life: travel + 0.16, done: false });
+  arcSfx('laser');
+  g.hits++; g.streak++;
+  const mult = arcMult(g.streak);
+  if (rk.k) { const rec = factRec(rk.k); rec.n++; rec.r++; rec.row = (rec.row || 0) + 1; rec.t = Date.now(); rec.ms = Math.round((g.t - rk.born) * 1000); }
+  let pts;
+  if (rk.kind === 'boss') {
+    pts = 100;
+    if (rk.part < rk.parts.length - 1) { rk.part++; arcSetQ(rk, rk.parts[rk.part]); rk.born = g.t; rk.hitFlash = 0.3; } else rk.dying = true;
+  } else {
+    pts = 10 * mult + (g.t - rk.born <= 4 ? 5 : 0);
+    rk.dying = true;
+  }
+  g.score += pts;
+  arcPop(g, x, y - rk.r * 0.5, `+${pts}`);
+  if (rk.kind === 'gold') {
+    if (g.shields < g.maxShields) { g.shields++; arcPop(g, x, y + 14, 'Shield back!', '#ffe28a', 20, 1.4); }
+    else { g.score += 200; arcPop(g, x, y + 14, '+200', '#ffe28a', 24, 1.4); }
+    arcSfx('gold');
+  }
+  if (rk.kind === 'ice') { g.slowT = 6; arcPop(g, x, y + 14, 'Slow motion!', '#bfeaff', 20, 1.4); arcSfx('ice'); }
+  if (mult > g.lastMult) arcPop(g, g.w / 2, g.h * 0.5, `Combo ×${mult}!`, '#ffd166', 28, 1.2);
+  g.lastMult = mult;
+  if (g.inp) g.inp.value = '';
+  save(false);
+}
+function arcImpact(g, s) {
+  const rk = s.rk, x = rk.x * g.w, y = arcRockY(g, rk);
+  if (rk.kind === 'boss' && !rk.dying) { // one answer of the giant comet: a chunk flies off
+    const a = Math.random() * 6.283;
+    arcBoom(g, x + Math.cos(a) * rk.r * 0.5, y + Math.sin(a) * rk.r * 0.5, 'chip', { r: 26 });
+    g.shake = Math.max(g.shake, 6);
+    arcSfx('boom');
+    return;
+  }
+  rk.gone = true;
+  if (rk.kind === 'boss') {
+    for (let i = 0; i < 3; i++) { const a = Math.random() * 6.283; arcBoom(g, x + Math.cos(a) * rk.r * 0.4, y + Math.sin(a) * rk.r * 0.4, 'boss', rk); }
+    g.shake = Math.max(g.shake, 18);
+    g.flash = { t: 0.4, max: 0.4, c: [255, 200, 140] };
+    arcBanner(g, 'Giant comet smashed!', '', 1.8);
+    arcSfx('big');
+  } else { arcBoom(g, x, y, rk.kind, rk); arcSfx('boom'); }
+  arcRecheck(g);
+}
+// a comet reached the shields
+function arcLost(g, rk) {
+  rk.gone = true;
+  const x = rk.x * g.w, y = arcDomeY(g, x);
+  g.lost++; g.waveLost++; g.streak = 0; g.lastMult = 1;
+  g.shields = Math.max(0, g.shields - 1);
+  arcBoom(g, x, y, 'shield', rk);
+  g.ripples.push({ x, t: 0 });
+  g.shake = Math.max(g.shake, 11);
+  g.flash = { t: 0.35, max: 0.35, c: [255, 90, 70] };
+  arcSfx('thud');
+  arcPop(g, x, y - 40, rk.m, '#ffc2b8', g.fontPx + 2, 2.4);
+  if (!g.missed.includes(rk.m) && g.missed.length < 12) g.missed.push(rk.m);
+  if (rk.kind !== 'boss') g.again.push({ q: rk.q, a: rk.a, k: rk.k, m: rk.m, lines: rk.lines, due: g.spawned + 3 });
+  if (rk.k) { const rec = factRec(rk.k); rec.n++; rec.row = 0; rec.t = Date.now(); save(false); }
+  arcRecheck(g);
+  if (g.shields <= 0) arcGameOver(g, 'shields');
+}
+function arcBoom(g, x, y, kind, rk) {
+  const big = kind === 'boss', n = (big ? 2.4 : kind === 'chip' ? 0.6 : 1) * (g.calm ? 0.5 : 1), R = rk ? rk.r : 30;
+  const base = kind === 'gold' ? [245, 192, 74] : kind === 'ice' ? [150, 220, 255] : kind === 'boss' || kind === 'chip' ? [255, 130, 70]
+    : kind === 'shield' ? [255, 150, 120] : arcRGB((rk && rk.tone && rk.tone[1]) || '#8a7d70');
+  const add = (p) => { if (g.parts.length >= 400) g.parts.splice(0, g.parts.length - 399); g.parts.push(p); };
+  for (let i = 0; i < 10 * n; i++) {
+    const a = Math.random() * 6.283, v = 50 + Math.random() * 190;
+    add({ k: 'deb', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 30, gy: 140, t: 0, life: 0.6 + Math.random() * 0.6, s: 2 + Math.random() * 3.5,
+      c: arcMix(base, [0, 0, 0], Math.random() * 0.45), rot: Math.random() * 6, vr: (Math.random() - 0.5) * 12 });
+  }
+  for (let i = 0; i < 18 * n; i++) {
+    const a = Math.random() * 6.283, v = 120 + Math.random() * 300;
+    add({ k: 'spk', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 2.2, t: 0, life: 0.25 + Math.random() * 0.4, s: 1.5 + Math.random() * 1.5,
+      c: pick([g.accL, [255, 255, 255], [255, 214, 120], base]) });
+  }
+  add({ k: 'ring', x, y, t: 0, life: big ? 0.6 : 0.38, s: R * (big ? 1.8 : 1.3), c: kind === 'shield' ? [255, 120, 90] : g.accL });
+  add({ k: 'fl', x, y, t: 0, life: 0.16, s: R * 1.4, c: [255, 240, 220] });
+}
+// sparks streaming from the engines, once the trail is unlocked
+function arcTrail(g, dt) {
+  if (g.trail === 'none' || g.shipGone) return;
+  const sh = ARC_SHIPS[g.ship] || ARC_SHIPS.scout;
+  g.trailAcc += dt * 40;
+  while (g.trailAcc >= 1) {
+    g.trailAcc -= 1;
+    if (g.parts.length > 320) continue;
+    for (const tp of sh.tails) {
+      const [x, y] = arcShipPt(g, [tp[0] + (Math.random() - 0.5) * 4, tp[1] + 2]);
+      const a = g.ang + Math.PI / 2 + (Math.random() - 0.5) * 0.6, v = 40 + Math.random() * 45;
+      g.parts.push({ k: 'tr', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 0.8, t: 0, life: 0.5 + Math.random() * 0.4, s: 2 + Math.random() * 2.2,
+        c: Math.random() < 0.35 ? [255, 255, 255] : g.accL, hue: g.trail === 'rainbow' ? (g.t * 240 + Math.random() * 40) % 360 : null });
+    }
+  }
+}
+function arcUpdate(g, dt) {
+  g.t += dt;
+  const slow = g.slowT > 0 ? 0.3 : 1;
+  if (g.slowT > 0) g.slowT = Math.max(0, g.slowT - dt);
+  g.starT += dt * slow * (1 + Math.min(g.speed, 12) * 0.07);
+  g.bob = Math.sin(g.t * 2.2) * 2;
+  g.shake = Math.max(0, g.shake - dt * 30);
+  if (g.flash && (g.flash.t -= dt) <= 0) g.flash = null;
+  if (g.banner && (g.banner.t += dt) >= g.banner.dur) g.banner = null;
+  if (g.aimHold > 0) g.aimHold -= dt; else g.aim = 0;
+  g.ang += (g.aim - g.ang) * Math.min(1, dt * 14);
+  if (g.state === 'play') { arcPlay(g, dt, slow); arcTrail(g, dt); }
+  for (const rk of g.rocks) if (rk.hitFlash > 0) rk.hitFlash -= dt;
+  for (const s of g.shots) { s.t += dt; if (!s.done && s.t >= s.hitAt) { s.done = true; arcImpact(g, s); } }
+  g.shots = g.shots.filter((s) => s.t < s.life);
+  g.rocks = g.rocks.filter((r) => !r.gone);
+  for (const p of g.parts) {
+    p.t += dt;
+    if (p.drag) { const f = Math.exp(-p.drag * dt); p.vx *= f; p.vy *= f; }
+    if (p.vx != null) { p.vy += (p.gy || 0) * dt; p.x += p.vx * dt; p.y += p.vy * dt; }
+    if (p.vr) p.rot += p.vr * dt;
+  }
+  g.parts = g.parts.filter((p) => p.t < p.life);
+  for (const p of g.pops) p.t += dt;
+  g.pops = g.pops.filter((p) => p.t < p.life);
+  for (const r of g.ripples) r.t += dt;
+  g.ripples = g.ripples.filter((r) => r.t < 0.6);
+  if (g.state === 'over' && !g.overShown && (g.overT += dt) >= 1.9) arcShowOver(g);
+}
+function arcFrame(ts) {
+  const g = ARC;
+  if (!g) return;
+  g.raf = 0;
+  if (g.paused || g.overShown || g.state === 'gone') return;
+  const dt = g.last ? Math.min(0.05, Math.max(0, (ts - g.last) / 1000)) : 0;
+  g.last = ts;
+  try {
+    arcUpdate(g, dt);
+    if (ARC === g && !g.overShown && g.cv && g.cv.isConnected) arcDraw(g);
+  } catch (e) { report(e); return; } // a fault stops the picture rather than repeating every frame
+  if (ARC === g && !g.paused && !g.overShown && g.state !== 'gone') g.raf = requestAnimationFrame(arcFrame);
+}
+function arcRun(g) { if (!g.raf && !g.paused && !g.overShown) { g.last = 0; g.raf = requestAnimationFrame(arcFrame); } }
+
+/* ---------------- drawing ---------------- */
+function arcStars() {
+  return [{ n: 132, sp: 0.01, s: 1, a: 0.5 }, { n: 72, sp: 0.024, s: 1.5, a: 0.75 }, { n: 36, sp: 0.055, s: 2.2, a: 1 }]
+    .map((l) => Object.assign(l, { st: Array.from({ length: l.n }, () => ({ x: Math.random(), y: Math.random(), tw: Math.random() * 6.28 })) }));
+}
+function arcSize(g) {
+  const w = Math.max(240, Math.round(g.cv.parentElement.clientWidth || 600));
+  const h = Math.round(Math.max(260, Math.min(window.innerHeight * 0.62, 600)));
+  g.dpr = Math.min(2, window.devicePixelRatio || 1);
+  g.cv.style.height = h + 'px';
+  g.cv.width = Math.round(w * g.dpr); g.cv.height = Math.round(h * g.dpr);
+  g.w = w; g.h = h;
+  g.acc = arcRGB(getComputedStyle(document.documentElement).getPropertyValue('--accent'));
+  g.accL = arcMix(g.acc, [255, 255, 255], 0.45);
+  const narrow = w < 520;
+  g.fontPx = narrow ? 18 : 20;
+  g.shipSc = narrow ? 0.8 : 0.95;
+  g.shipY = h - (narrow ? 34 : 40);
+  g.dcx = w / 2; g.dcy = h + 12; g.drx = w * 0.8; g.dry = Math.max(92, Math.min(130, h * 0.24));
+  g.starK = Math.max(0.35, Math.min(1, (w * h) / (960 * 600)));
+  const c = g.ctx;
+  g.bgGrad = c.createLinearGradient(0, 0, 0, h);
+  g.bgGrad.addColorStop(0, '#03040c'); g.bgGrad.addColorStop(0.6, '#070b1e'); g.bgGrad.addColorStop(1, '#0d1336');
+  // a soft nebula in her colour, painted small and stretched (it is all blur anyway)
+  const nw = Math.max(64, Math.round(w / 3)), nh = Math.max(64, Math.round(h / 3));
+  const nb = document.createElement('canvas');
+  nb.width = nw; nb.height = nh;
+  const x = nb.getContext('2d');
+  const blob = (cx, cy, r, col, a) => {
+    const gr = x.createRadialGradient(cx * nw, cy * nh, 0, cx * nw, cy * nh, r * nw);
+    gr.addColorStop(0, arcRgba(col, a)); gr.addColorStop(1, arcRgba(col, 0));
+    x.fillStyle = gr; x.fillRect(0, 0, nw, nh);
+  };
+  blob(0.22, 0.28, 0.55, g.acc, 0.32); blob(0.82, 0.18, 0.42, [40, 170, 200], 0.16); blob(0.62, 0.72, 0.5, [190, 60, 150], 0.13); blob(0.42, 0.52, 0.3, g.accL, 0.1);
+  g.neb = nb;
+}
+// white bold text with a dark outline, so it reads on any comet
+function arcLabel(c, lines, x, y, px, fill, clampW) {
+  c.font = `800 ${px}px ${ARC_FONT}`;
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+  if (clampW) { const tw = Math.max(...lines.map((l) => c.measureText(l).width)); x = Math.max(tw / 2 + 6, Math.min(clampW - tw / 2 - 6, x)); }
+  const lh = px * 1.12, y0 = y - ((lines.length - 1) * lh) / 2;
+  c.lineWidth = Math.max(4, px * 0.26); c.strokeStyle = 'rgba(6,8,24,.92)';
+  lines.forEach((l, i) => c.strokeText(l, x, y0 + i * lh));
+  c.fillStyle = fill || '#fff';
+  lines.forEach((l, i) => c.fillText(l, x, y0 + i * lh));
+}
+function arcDrawRock(c, g, rk) {
+  const x = rk.x * g.w, y = arcRockY(g, rk);
+  if (rk.kind !== 'rock') { // gold, ice and the giant comet glow
+    const col = rk.kind === 'gold' ? [255, 200, 80] : rk.kind === 'ice' ? [140, 220, 255] : [255, 110, 60];
+    const pulse = 0.75 + 0.25 * Math.sin(g.t * 5 + rk.r);
+    c.globalCompositeOperation = 'lighter';
+    if (rk.kind === 'ice') { // the tail streams up behind it
+      const tl = rk.r * 3.4, tg = c.createLinearGradient(x, y, x, y - tl);
+      tg.addColorStop(0, 'rgba(170,232,255,.5)'); tg.addColorStop(1, 'rgba(170,232,255,0)');
+      c.fillStyle = tg; c.beginPath(); c.moveTo(x - rk.r * 0.85, y); c.quadraticCurveTo(x, y - tl * 1.15, x + rk.r * 0.85, y); c.closePath(); c.fill();
+    }
+    const gr = c.createRadialGradient(x, y, rk.r * 0.5, x, y, rk.r * 1.7);
+    gr.addColorStop(0, arcRgba(col, 0.45 * pulse)); gr.addColorStop(1, arcRgba(col, 0));
+    c.fillStyle = gr; c.beginPath(); c.arc(x, y, rk.r * 1.7, 0, 6.283); c.fill();
+    c.globalCompositeOperation = 'source-over';
+  }
+  c.save(); c.translate(x, y); c.rotate(rk.rot);
+  c.drawImage(rk.sp.cv, -rk.sp.s / 2, -rk.sp.s / 2, rk.sp.s, rk.sp.s);
+  c.restore();
+  if (rk.hitFlash > 0) { c.fillStyle = `rgba(255,255,255,${(rk.hitFlash / 0.3) * 0.5})`; c.beginPath(); c.arc(x, y, rk.r * 0.95, 0, 6.283); c.fill(); }
+  if (rk.kind === 'gold' || rk.kind === 'ice') arcLabel(c, [rk.kind === 'gold' ? '⭐' : '❄️'], x, y - rk.r * 0.78, 15, '#fff');
+  arcLabel(c, rk.lines, x, y, rk.px, rk.kind === 'gold' ? '#fff7d6' : '#fff');
+  if (rk.kind === 'boss') { // one light for each answer still to go
+    const left = rk.dying ? 0 : rk.parts.length - rk.part, py = y + (rk.lines.length * rk.px * 1.12) / 2 + 14;
+    for (let i = 0; i < rk.parts.length; i++) {
+      c.beginPath(); c.arc(x + (i - (rk.parts.length - 1) / 2) * 18, py, 5.5, 0, 6.283);
+      c.fillStyle = i < left ? '#ffb070' : 'rgba(255,255,255,.2)'; c.fill();
+    }
+  }
+}
+function arcDrawShip(c, g) {
+  const sh = ARC_SHIPS[g.ship] || ARC_SHIPS.scout;
+  c.save();
+  c.translate(g.w / 2, g.shipY + g.bob); c.rotate(g.ang); c.scale(g.shipSc, g.shipSc);
+  c.globalCompositeOperation = 'lighter';
+  for (const [tx, ty] of sh.tails) { // engine flames
+    const fl = 9 + Math.random() * 7 + (g.trail !== 'none' ? 4 : 0);
+    const gr = c.createLinearGradient(tx, ty, tx, ty + fl);
+    gr.addColorStop(0, 'rgba(255,255,255,.95)'); gr.addColorStop(0.35, arcRgba(g.trail === 'none' ? [255, 170, 80] : g.accL, 0.85)); gr.addColorStop(1, 'rgba(255,120,60,0)');
+    c.fillStyle = gr; c.beginPath(); c.moveTo(tx - 4, ty); c.lineTo(tx + 4, ty); c.lineTo(tx, ty + fl); c.closePath(); c.fill();
+  }
+  c.globalCompositeOperation = 'source-over';
+  c.lineWidth = 1.2; c.strokeStyle = 'rgba(0,0,0,.4)';
+  for (const l of sh.layers) {
+    const p = arcPath(l.d);
+    c.fillStyle = l.c === 'acc' ? arcRgba(g.acc, 1) : l.c === 'acc2' ? arcRgba(g.accL, 1) : ARC_INK[l.c] || '#ccc';
+    c.fill(p, l.rule || 'nonzero');
+    if (l.c === 'hull') c.stroke(p);
+  }
+  c.restore();
+}
+function arcDrawShots(c, g) {
+  const sh = ARC_SHIPS[g.ship] || ARC_SHIPS.scout;
+  c.globalCompositeOperation = 'lighter'; c.lineCap = 'round';
+  const line = (ax, ay, bx, by, w, col) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke(); };
+  for (const s of g.shots) {
+    const rk = s.rk, tx = rk.x * g.w, ty = arcRockY(g, rk);
+    const fade = s.t <= s.hitAt ? 1 : Math.max(0, 1 - (s.t - s.hitAt) / (s.life - s.hitAt));
+    if (s.kind === 'plasma') { // a glowing bolt that flies to the comet
+      if (s.t > s.hitAt) continue;
+      const [ox, oy] = arcShipPt(g, sh.nose), f = Math.min(1, s.t / s.hitAt), bx = ox + (tx - ox) * f, by = oy + (ty - oy) * f;
+      const tf = Math.max(0, f - 0.25);
+      line(ox + (tx - ox) * tf, oy + (ty - oy) * tf, bx, by, 6, arcRgba(g.acc, 0.5));
+      const gr = c.createRadialGradient(bx, by, 0, bx, by, 16);
+      gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, arcRgba(g.accL, 0.9)); gr.addColorStop(1, arcRgba(g.acc, 0));
+      c.fillStyle = gr; c.beginPath(); c.arc(bx, by, 16, 0, 6.283); c.fill();
+      continue;
+    }
+    for (const gp of s.kind === 'twin' ? sh.guns : [sh.nose]) {
+      const [ox, oy] = arcShipPt(g, gp), ex = tx + (s.kind === 'twin' ? (gp[0] < 0 ? -4 : 4) : 0);
+      if (s.kind === 'rainbow') {
+        const gr = c.createLinearGradient(ox, oy, ex, ty);
+        for (let i = 0; i <= 6; i++) gr.addColorStop(i / 6, `hsla(${(i * 60 + g.t * 400) % 360},100%,62%,${0.95 * fade})`);
+        line(ox, oy, ex, ty, 7, gr);
+        line(ox, oy, ex, ty, 2, `rgba(255,255,255,${0.9 * fade})`);
+      } else {
+        const tw = s.kind === 'twin';
+        line(ox, oy, ex, ty, tw ? 7 : 10, arcRgba(g.acc, 0.35 * fade));
+        line(ox, oy, ex, ty, tw ? 2.5 : 3.5, arcRgba(g.accL, 0.9 * fade));
+        line(ox, oy, ex, ty, 1.2, `rgba(255,255,255,${0.85 * fade})`);
+      }
+    }
+  }
+  c.globalCompositeOperation = 'source-over';
+}
+function arcDrawDome(c, g) {
+  const st = g.shields / g.maxShields, low = g.shields === 1 && g.state === 'play';
+  const pulse = low ? 0.55 + 0.45 * Math.sin(g.t * 8) : 1;
+  const col = low ? [255, 110, 90] : arcMix(g.accL, [120, 230, 255], 0.35);
+  c.globalCompositeOperation = 'lighter';
+  if (g.shields > 0) {
+    c.beginPath(); c.ellipse(g.dcx, g.dcy, g.drx, g.dry, 0, Math.PI, Math.PI * 2);
+    c.lineWidth = 16; c.strokeStyle = arcRgba(col, (0.06 + 0.1 * st) * pulse); c.stroke();
+    c.lineWidth = 6; c.strokeStyle = arcRgba(col, (0.16 + 0.22 * st) * pulse); c.stroke();
+    c.lineWidth = 1.8; c.strokeStyle = arcRgba(arcMix(col, [255, 255, 255], 0.6), (0.45 + 0.4 * st) * pulse); c.stroke();
+  }
+  for (const r of g.ripples) { // a bright flare where a comet struck
+    const k = 1 - r.t / 0.6, u = Math.max(-1, Math.min(1, (r.x - g.dcx) / g.drx)), a = Math.PI * 2 - Math.acos(u), sp = 0.1 + 0.25 * (1 - k);
+    c.beginPath(); c.ellipse(g.dcx, g.dcy, g.drx, g.dry, 0, a - sp, a + sp);
+    c.lineWidth = 3 + 9 * k; c.strokeStyle = arcRgba([255, 160, 120], 0.8 * k); c.stroke();
+  }
+  c.globalCompositeOperation = 'source-over';
+}
+function arcDrawParts(c, g, glow) {
+  c.globalCompositeOperation = glow ? 'lighter' : 'source-over'; c.lineCap = 'round';
+  for (const p of g.parts) {
+    if ((p.k !== 'deb') !== glow) continue;
+    const k = Math.max(0, 1 - p.t / p.life);
+    if (p.k === 'deb') {
+      c.fillStyle = arcRgba(p.c, Math.min(1, k * 1.4));
+      c.save(); c.translate(p.x, p.y); c.rotate(p.rot); c.fillRect(-p.s, -p.s * 0.6, p.s * 2, p.s * 1.2); c.restore();
+    } else if (p.k === 'spk') {
+      c.strokeStyle = arcRgba(p.c, k); c.lineWidth = p.s;
+      c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03); c.stroke();
+    } else if (p.k === 'ring') {
+      c.strokeStyle = arcRgba(p.c, k * 0.8); c.lineWidth = 3 * k + 0.5;
+      c.beginPath(); c.arc(p.x, p.y, p.s * (0.25 + 0.75 * (1 - k)), 0, 6.283); c.stroke();
+    } else if (p.k === 'fl') {
+      const gr = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.s);
+      gr.addColorStop(0, arcRgba(p.c, 0.9 * k)); gr.addColorStop(1, arcRgba(p.c, 0));
+      c.fillStyle = gr; c.beginPath(); c.arc(p.x, p.y, p.s, 0, 6.283); c.fill();
+    } else if (p.k === 'tr') {
+      c.fillStyle = p.hue != null ? `hsla(${p.hue},100%,66%,${k * 0.9})` : arcRgba(p.c, k * 0.9);
+      c.beginPath(); c.arc(p.x, p.y, p.s * (0.4 + 0.6 * k), 0, 6.283); c.fill();
+    }
+  }
+  c.globalCompositeOperation = 'source-over';
+}
+function arcDraw(g) {
+  const c = g.ctx;
+  if (!c || !g.w) return;
+  const w = g.w, h = g.h;
+  c.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
+  c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+  c.fillStyle = g.bgGrad; c.fillRect(0, 0, w, h);
+  if (g.neb) c.drawImage(g.neb, 0, Math.sin(g.t * 0.05) * 8 - 8, w, h + 16);
+  // three layers of stars, the near ones faster
+  c.fillStyle = '#fff';
+  for (const l of g.stars) {
+    const lim = Math.round(l.st.length * g.starK);
+    for (let i = 0; i < lim; i++) {
+      const s = l.st[i], y = ((s.y + g.starT * l.sp) % 1) * h;
+      c.globalAlpha = l.a * (0.65 + 0.35 * Math.sin(s.tw + g.t * 2.2));
+      c.fillRect(s.x * w, y, l.s > 2 ? 1.6 : l.s, l.s > 2 ? l.s * 2.4 : l.s);
+    }
+  }
+  c.globalAlpha = 1;
+  c.save();
+  if (g.shake > 0.3 && !g.calm) c.translate((Math.random() - 0.5) * 2 * g.shake, (Math.random() - 0.5) * 2 * g.shake);
+  if (g.slowT > 0) { c.fillStyle = `rgba(110,190,255,${0.08 * Math.min(1, g.slowT)})`; c.fillRect(-30, -30, w + 60, h + 60); }
+  for (const rk of g.rocks) if (!rk.gone) arcDrawRock(c, g, rk);
+  arcDrawParts(c, g, false);
+  if (!g.shipGone) arcDrawShip(c, g);
+  arcDrawShots(c, g);
+  arcDrawDome(c, g);
+  arcDrawParts(c, g, true);
+  for (const p of g.pops) {
+    if (p.rk) { // a line that travels under its comet
+      if (p.rk.gone || p.rk.dying) continue;
+      p.x = p.rk.x * w; p.y = arcRockY(g, p.rk) + p.rk.r + 14;
+    }
+    const k = p.t / p.life;
+    c.globalAlpha = Math.max(0, Math.min(1, k / 0.12, (1 - k) / 0.3));
+    arcLabel(c, [p.txt], p.x, Math.max(p.px * 0.7 + 4, p.y - p.rise * k), p.px, p.c, w);
+  }
+  c.globalAlpha = 1;
+  c.restore();
+  if (g.banner) {
+    const b = g.banner, narrow = w < 520;
+    c.globalAlpha = Math.max(0, Math.min(1, b.t / 0.25, (b.dur - b.t) / 0.4));
+    arcLabel(c, [b.title], w / 2, h * 0.36, narrow ? 34 : 46, '#fff', w);
+    if (b.sub) arcLabel(c, [b.sub], w / 2, h * 0.36 + (narrow ? 34 : 44), narrow ? 16 : 19, '#d3d9ff', w);
+    c.globalAlpha = 1;
+  }
+  if (g.flash) {
+    const k = g.flash.t / g.flash.max, gr = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
+    gr.addColorStop(0, arcRgba(g.flash.c, 0)); gr.addColorStop(1, arcRgba(g.flash.c, 0.35 * k));
+    c.fillStyle = gr; c.fillRect(0, 0, w, h);
+  }
+  arcHud(g);
+}
+// the bar above the game, changed only when something in it changes
+function arcHud(g) {
+  if (!g.el || !g.el.score || !g.el.score.isConnected) return;
+  const mult = arcMult(g.streak), mute = !!arcSt().mute, slow = Math.ceil(g.slowT);
+  const key = `${g.score}|${g.wave}|${mult}|${slow}|${g.shields}|${g.maxShields}|${g.bombReady}|${mute}`;
+  if (key === g.hudKey) return;
+  g.hudKey = key;
+  g.el.score.textContent = arcFmt(g.score);
+  g.el.wave.textContent = `Wave ${g.wave}`;
+  g.el.combo.textContent = mult > 1 ? `Combo ×${mult}` : '';
+  g.el.slow.textContent = slow > 0 ? `❄️ Slow ${slow}` : '';
+  g.el.shields.innerHTML = Array.from({ length: g.maxShields }, (_, i) => `<span class="${i < g.shields ? 'on' : 'off'}">🛡️</span>`).join('');
+  g.el.shields.setAttribute('aria-label', `${plural(g.shields, 'shield')} left`);
+  g.el.bomb.hidden = !g.bombReady;
+  g.el.mute.textContent = mute ? '🔇' : '🔊';
+  g.el.mute.setAttribute('aria-label', mute ? 'Sound is off' : 'Sound is on');
+}
+
+/* ---------------- the screens ---------------- */
+function renderArcade() {
+  const g = ARC;
+  if (!g) { location.hash = '#/games'; return; }
+  if (g.state === 'over' && g.overShown) { document.body.classList.remove('arc-on'); app().innerHTML = arcOverHTML(g); return; }
+  document.body.classList.add('arc-on');
+  app().innerHTML = `<div class="arc">
+    <div class="arc-stage">
+      <div class="arc-hud">
+        <div class="arc-stats"><span class="arc-score" id="arc-score">0</span><span class="arc-wave" id="arc-wave">Wave 1</span><span class="arc-combo" id="arc-combo"></span><span class="arc-slow" id="arc-slow"></span></div>
+        <div class="arc-shields" id="arc-shields" role="img" aria-label="Shields"></div>
+        <div class="arc-btns">
+          <button type="button" class="arc-ib" id="arc-bomb" data-action="arc-bomb" title="Star bomb (Space)" aria-label="Star bomb" hidden>💥</button>
+          <button type="button" class="arc-ib" id="arc-mute" data-action="arc-mute" title="Sound" aria-label="Sound">🔊</button>
+          <button type="button" class="arc-ib" data-action="arc-pause" title="Pause (P)" aria-label="Pause">⏸️</button>
+          <button type="button" class="arc-ib" data-action="arc-quit">Stop</button>
+        </div>
+      </div>
+      <div class="arc-play">
+        <canvas id="arc-cv" aria-hidden="true"></canvas>
+        <div class="arc-pause" id="arc-pause" hidden><div>
+          <h2>Paused</h2>
+          <p>Press any key, or tap Carry on.</p>
+          <button type="button" class="btn" data-action="arc-resume">Carry on</button>
+          <p class="arc-keys">Type an answer to fire. Enter fires too. P or Esc pauses.${g.lvl >= 11 ? ' Space drops your star bomb.' : ''}</p>
+        </div></div>
+      </div>
+    </div>
+    <div class="arc-type"><input id="arc-ans" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter" maxlength="10" placeholder="Type an answer to fire" aria-label="Answer: type a comet's answer to blast it"></div>
+  </div>`;
+  g.cv = document.getElementById('arc-cv');
+  g.ctx = g.cv.getContext('2d');
+  g.inp = document.getElementById('arc-ans');
+  g.el = { score: document.getElementById('arc-score'), wave: document.getElementById('arc-wave'), combo: document.getElementById('arc-combo'),
+    slow: document.getElementById('arc-slow'), shields: document.getElementById('arc-shields'), bomb: document.getElementById('arc-bomb'), mute: document.getElementById('arc-mute'),
+    pause: document.getElementById('arc-pause') };
+  g.inp.addEventListener('input', guard(() => arcTyped(g)));
+  // a tap on the picture keeps the answer box in charge (and brings up the keyboard on a phone)
+  g.cv.addEventListener('pointerdown', (ev) => { ev.preventDefault(); arcFocus(g); });
+  arcSize(g);
+  g.hudKey = '';
+  g.el.pause.hidden = !g.paused;
+  if (g.state !== 'play') g.inp.disabled = true;
+  arcDraw(g);
+  if (!g.paused) arcRun(g);
+  arcFocus(g);
+}
+function arcOverHTML(g) {
+  const lvl = arcLevel(), prev = g.prevBest, acc = Math.round(arcAcc(g) * 100), total = g.xp + (g.goal ? XP.goal : 0);
+  const bestLine = g.newBest ? (prev ? `New personal best! Your old best was ${arcFmt(prev.score)}.` : 'Your first score. Now try to beat it.')
+    : `Your best: ${arcFmt(prev ? prev.score : g.score)}`;
+  const cap = g.capped === 'day' ? "That is today's Comet Patrol XP used up (80 a day). Lessons and practice still earn XP."
+    : g.capped === 'game' ? 'That is the most one game can earn (40 XP).' : '';
+  const rankNote = g.rankUp != null ? `<p class="unlock">🚀 Promoted! Your next game adds ${ARC_TIER_ROCKS[g.rankUp]} comets.</p>`
+    : g.rank < 3 ? `<p class="small muted" style="margin-top:8px">Reach wave 4 with 85% accuracy to add ${ARC_TIER_ROCKS[g.rank + 1]} comets.</p>` : '';
+  const missed = g.missed.length
+    ? `<div class="card"><h2>Worth another look</h2><div class="arc-missed">${g.missed.map((m) => `<b>${esc(m)}</b>`).join('')}</div>
+      <p class="small muted" style="margin-top:8px">Times tables you miss come up more often until you have them.</p></div>`
+    : '<div class="card"><p>Nothing got past your answers. Brilliant.</p></div>';
+  return `<div class="card reward feature arc-over"><div class="step-label">${g.why === 'stopped' ? 'Patrol stopped' : 'Patrol over'}</div>
+      <div class="big-score">${arcFmt(g.score)}</div><p class="${g.newBest ? 'arc-new' : 'muted'}">${bestLine}</p>
+      <p class="arc-over-stats">Wave <b>${g.wave}</b> · <b>${g.hits}</b> ${g.hits === 1 ? 'hit' : 'hits'} · <b>${acc}%</b> accuracy</p>
+      <div class="xp" style="margin-top:6px">+${total} XP</div>${g.goal ? `<p class="small">Includes ${XP.goal} XP for reaching today's goal.</p>` : ''}
+      ${cap ? `<p class="small muted">${cap}</p>` : ''}${rankNote}</div>
+    <div data-slot="gate" data-where="done">${gateCard('done')}</div>
+    ${missed}
+    <div class="card quiet"><p class="small">${arcNextLine(lvl)}</p></div>
+    <div class="step-nav col"><button class="btn" data-action="arc-start">Play again</button><a class="btn ghost" href="#/games">Back to games</a></div>`;
+}
+function arcShipSVG(id) {
+  const sh = ARC_SHIPS[id] || ARC_SHIPS.scout;
+  const flames = sh.tails.map(([x, y]) => `<path class="s-flame" d="M${x - 3},${y} L${x + 3},${y} L${x},${y + 8} Z"/>`).join('');
+  return `<svg viewBox="-36 -36 72 72" aria-hidden="true">${flames}${sh.layers.map((l) => `<path class="s-${l.c}" d="${l.d}"${l.rule ? ` fill-rule="${l.rule}"` : ''}/>`).join('')}</svg>`;
+}
+// the card on the Games page: best game, the hangar, and what unlocks next
+function arcadeCard() {
+  if (!S || !COURSE) return '';
+  const a = arcSt(), lvl = arcLevel(), best = arcadeBest(), xpToday = arcXpToday();
+  const ship = arcOwned('ship', a.ship, lvl), laser = arcOwned('laser', a.laser, lvl);
+  const ships = ARC_GEAR.filter((x) => x.kind === 'ship').map((x) => {
+    const open = x.level <= lvl, on = open && x.id === ship;
+    return `<button type="button" class="arc-tile${on ? ' on' : ''}" data-action="arc-ship" data-id="${x.id}"${open ? ` aria-pressed="${on}"` : ` disabled title="Unlocks at Level ${x.level}"`}>
+      ${arcShipSVG(x.id)}<span>${esc(x.name)}</span><span class="lv">${open ? (on ? 'Flying' : 'Ready') : `🔒 Level ${x.level}`}</span></button>`;
+  }).join('');
+  const lasers = ARC_GEAR.filter((x) => x.kind === 'laser').map((x) => {
+    const open = x.level <= lvl;
+    return `<button type="button" class="${open && x.id === laser ? 'on' : ''}" data-action="arc-laser" data-id="${x.id}"${open ? '' : ` disabled title="Unlocks at Level ${x.level}"`}>${open ? '' : '🔒 '}${esc(x.name)}${open ? '' : `, Level ${x.level}`}</button>`;
+  }).join('');
+  const extras = ARC_GEAR.filter((x) => x.kind !== 'ship' && x.kind !== 'laser')
+    .map((x) => (x.level <= lvl ? `<span class="chip ok">✓ ${esc(x.name)}</span>` : `<span class="chip">🔒 ${esc(x.name)}, Level ${x.level}</span>`)).join('');
+  return `<div class="card feature arc-card">
+      <div class="arc-card-top"><div><h2>☄️ Comet Patrol</h2><p class="small muted">Comets are heading for your shields. Type the answer on a comet to blast it.</p></div>
+        <div class="arc-best">${best ? `<span class="tiny muted">Your best</span><b>${arcFmt(best.score)}</b><span class="tiny muted">wave ${best.wave}</span>` : '<span class="small muted">No games yet</span>'}</div></div>
+      <label class="lab small">Your ship</label><div class="arc-hangar">${ships}</div>
+      <label class="lab small">Laser</label><div class="toggle-row">${lasers}</div>
+      <div class="arc-gear">${extras}</div>
+      <p class="small" style="margin-top:12px">${arcNextLine(lvl)}</p>
+      <p class="tiny muted">2 XP a comet, up to 40 a game and 80 a day${xpToday ? `: ${xpToday} so far today` : ''}.</p>
+      <div class="step-nav"><button class="btn full arc-launch" data-action="arc-start">🚀 Launch</button></div></div>`;
+}
+function arcPick(kind, id) {
+  const it = ARC_GEAR.find((x) => x.kind === kind && x.id === id);
+  if (!it) return;
+  if (arcLevel() < it.level) { toast(`${it.name} unlocks at Level ${it.level}.`); return; }
+  const st = arcSt();
+  st[kind] = id; st.setAt = Date.now();
+  save(false);
+  const card = document.querySelector('#app .arc-card');
+  if (card) card.outerHTML = arcadeCard();
+}
+function arcadeAction(a, el) {
+  if (a === 'arc-start') return startArcade();
+  if (a === 'arc-ship') return arcPick('ship', el.dataset.id);
+  if (a === 'arc-laser') return arcPick('laser', el.dataset.id);
+  if (a === 'arc-quit') return arcQuit(el);
+  const g = ARC;
+  if (!g) return;
+  if (a === 'arc-pause') { if (g.paused) arcResume(); else arcPause('button'); return; }
+  if (a === 'arc-resume') return arcResume();
+  if (a === 'arc-mute') { const st = arcSt(); st.mute = !st.mute; st.setAt = Date.now(); save(false); arcHud(g); arcFocus(g); return; }
+  if (a === 'arc-bomb') { arcBomb(); arcFocus(g); }
 }
 
 /* ---------------- pages: Today, Map, Plan, Me, first open, and the parent view ---------------- */
@@ -1915,7 +3184,7 @@ function renderMe() {
     : m.lastOk ? `Saved to the progress sheet ${ago(m.lastOk)}.${m.dirtySince && m.dirtySince > m.lastOk ? ' Newer changes are waiting to be saved.' : ''}` : 'Not saved to the sheet yet.';
   const kinds = { lesson: 'Lesson', start: 'Starting point', practice: 'Practice', boss: 'Boss round', lab: 'Kitchen lab', polish: 'Practice', fluency: 'Times tables', arcade: 'Comet Patrol', teach: 'Taught it back', dad: 'Challenged Dad', goal: 'Daily goal' };
   const hist = (S.log || []).filter((x) => kinds[x.kind] && (x.done || !['lesson', 'start', 'practice', 'boss', 'polish', 'lab'].includes(x.kind))).slice(-12).reverse().map((x) => {
-    const d = x.kind === 'lesson' || x.kind === 'polish' || x.kind === 'lab' || x.kind === 'teach' ? esc(lessonTitle(x.lesson)) : x.kind === 'start' ? SUBJ[x.subject] : x.kind === 'fluency' ? `${x.right} of ${x.n} right first time${x.timed ? `, ${mmss(x.secs)}` : ''}` : x.kind === 'arcade' ? `score ${x.score}, wave ${x.wave}` : x.kind === 'dad' ? `Dad got ${x.dad} of ${x.of}` : x.total ? `${x.right} of ${x.total} right` : '';
+    const d = x.kind === 'lesson' || x.kind === 'polish' || x.kind === 'lab' || x.kind === 'teach' ? esc(lessonTitle(x.lesson)) : x.kind === 'start' ? SUBJ[x.subject] : x.kind === 'fluency' ? `${x.right} of ${x.n} right first time${x.timed ? `, ${mmss(x.secs)}` : ''}` : x.kind === 'arcade' ? `score ${(x.score || 0).toLocaleString('en-NZ')}, wave ${x.wave}` : x.kind === 'dad' ? `Dad got ${x.dad} of ${x.of}` : x.total ? `${x.right} of ${x.total} right` : '';
     return `<li><span class="when">${fmtDM(x.date)}</span><span class="grow small"><b>${kinds[x.kind]}</b>${d ? ` · ${d}` : ''}</span><span class="small" style="color:var(--gold);font-weight:700">+${x.xp || 0}</span></li>`;
   }).join('');
   const offs = (S.profile.daysOff || []).filter((d) => d >= COURSE.cal.fullStart || d >= addDays(today(), -60));
@@ -2075,7 +3344,7 @@ function parentBody(st) {
   const kinds = { lesson: 'Lesson', start: 'Starting point', practice: 'Practice', boss: 'Boss round', lab: 'Kitchen lab', polish: 'Polish', fluency: 'Times tables', arcade: 'Comet Patrol' };
   const sess = (st.log || []).filter((x) => kinds[x.kind] && (x.done || x.kind === 'fluency' || x.kind === 'arcade')).slice(-15).reverse().map((x) => {
     const d = x.lesson ? esc(lessonTitle(x.lesson)) : x.kind === 'start' ? SUBJ[x.subject] : x.kind === 'fluency' ? `${x.right} of ${x.n} first time${x.timed ? `, ${mmss(x.secs)}` : ''}`
-      : x.kind === 'arcade' ? `score ${x.score}, wave ${x.wave}` : '';
+      : x.kind === 'arcade' ? `score ${(x.score || 0).toLocaleString('en-NZ')}, wave ${x.wave}` : '';
     const right = x.kind === 'arcade' ? `${x.hits} hit${x.hits === 1 ? '' : 's'}` : x.total ? `${x.right}/${x.total}` : '';
     return `<tr><td>${fmtDM(x.date)}</td><td>${kinds[x.kind]}${d ? `: ${d}` : ''}</td><td>${right}</td><td>${x.kind === 'arcade' ? Math.max(1, Math.round((x.secs || 0) / 60)) : x.mins || ''}</td><td>${x.xp || 0}</td></tr>`;
   }).join('');
@@ -2191,7 +3460,7 @@ function buildSummary(st) {
   ];
   const sessions = (st.log || []).filter((x) => kinds[x.kind] && (x.done || x.kind === 'fluency' || x.kind === 'arcade')).slice().reverse().map((x) => [
     fmt(x.date, true), fmtTime(x.t), kinds[x.kind], x.subject ? SUBJ[x.subject] : '', x.lesson ? `${x.lesson} ${lessonTitle(x.lesson)}` : '',
-    x.kind === 'fluency' ? `${x.right}/${x.n}` : x.kind === 'arcade' ? `${x.hits} hits, score ${x.score}, wave ${x.wave}` : x.total ? `${x.right}/${x.total}` : '',
+    x.kind === 'fluency' ? `${x.right}/${x.n}` : x.kind === 'arcade' ? `${x.hits} hits, score ${(x.score || 0).toLocaleString('en-NZ')}, wave ${x.wave}` : x.total ? `${x.right}/${x.total}` : '',
     x.kind === 'fluency' ? (x.timed ? mmss(x.secs) : '') : x.kind === 'arcade' ? String(Math.max(1, Math.round((x.secs || 0) / 60))) : String(x.mins || ''), String(x.xp || 0)]);
   const skills = COURSE.lessons.slice().sort((a, b) => a.order - b.order).filter((l) => isLearnt(l.id, st) || (st.lessons[l.id] && st.lessons[l.id].back)).map((l) => {
     const r = st.review[l.id] || {}, rec = st.lessons[l.id] || {};
