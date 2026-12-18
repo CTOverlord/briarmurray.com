@@ -114,10 +114,10 @@ static class StatusCard
     const int Goal = 100;   // from app/js/00-core.js, written in by tools/build.py
     static readonly Dictionary<string, string> FreeDays = new Dictionary<string, string>
     {
+        { "2026-12-21", "A day off from Dad" },
         { "2026-12-25", "Christmas Day" },
-        { "2026-12-28", "Boxing Day" },
-        { "2027-01-01", "New Year's Day" },
-        { "2027-01-04", "Day after New Year's Day" },
+        { "2026-12-28", "A day off from Dad" },
+        { "2026-12-29", "A day off from Dad" },
         { "2027-02-08", "Waitangi Day" },
         { "2027-03-26", "Good Friday" },
         { "2027-03-29", "Easter Monday" },
@@ -280,7 +280,6 @@ static class StatusCard
     {
         string name;
         if (FreeDays.TryGetValue(d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), out name)) return name;
-        if (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday) return "Weekend";
         return null;
     }
 

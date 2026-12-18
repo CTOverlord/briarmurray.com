@@ -3,7 +3,7 @@
    Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
 'use strict';
 
-const VERSION = '57adb655e3';
+const VERSION = 'b5eeaf58af';
 const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
   parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later', gate: 'briar-learn-gate',
   rewards: 'briar-learn-rewards' };
@@ -419,8 +419,8 @@ async function pullAndMerge() {
 
 /* ---------------- The lock on her laptop ---------------- */
 // Her laptop looks web addresses up through a NextDNS filter, and the progress sheet switches it (apps-script/Code.gs).
-// Monday to Friday it stays locked until the day has a real session and the daily goal; weekends and the sheet's free
-// days are open all day, and Dad can open it for a day from the parent view. The full lock (from 11 December 2026) shuts
+// Every day (weekends too, from 19 December 2026) it stays locked until the day has a real session and the daily goal;
+// the sheet's free days are open all day, and Dad can open it for a day from the parent view. The full lock (from 11 December 2026) shuts
 // everything but this app; the older one shut YouTube and Roblox only. The app only explains: the sheet decides.
 const GATE_NAMES = { youtube: 'YouTube', roblox: 'Roblox' };
 // the full lock unless the sheet says YouTube and Roblox only (the sheet's answers before 11 December 2026 had no mode)
@@ -812,9 +812,9 @@ function todayPlan(st = S) {
     if (p2 !== null) return Object.assign(base, { kind: 'start', subject: s2, part: p2 });
     if (alt && alt.ready) { subj = s2; next = alt; }
   }
-  // a holiday is practice, unless nothing is learnt yet to practise: then the next lesson, so there is always something to do
+  // a holiday or a term weekend is practice, unless nothing is learnt yet to practise: then the next lesson, so there is always something to do
   const learnt = COURSE.lessons.some((l) => l.ready && isLearnt(l.id, st));
-  if ((di.kind === 'holiday' && learnt) || !(next && next.ready)) return Object.assign(base, { kind: 'practice', subject: subj, next, light: di.kind === 'holiday' });
+  if (((di.kind === 'holiday' || di.kind === 'weekend') && learnt) || !(next && next.ready)) return Object.assign(base, { kind: 'practice', subject: subj, next, light: di.kind === 'holiday' });
   return Object.assign(base, { kind: 'lesson', subject: subj, lesson: next.id });
 }
 function bossReady(st = S) {
@@ -2791,10 +2791,10 @@ function goalLevelCard() {
 }
 function dayLine(t, di) {
   const name = DAYS_LONG[parseISO(t).getDay()];
-  if (di.kind === 'summer') return `${fmt(t)} · Summer holidays: everything is optional until school starts on ${fmt(COURSE.cal.fullStart)}.`;
+  if (di.kind === 'summer') return `${fmt(t)} · Summer holidays: one session a day, and you are getting ahead before school starts on ${fmt(COURSE.cal.fullStart)}.`;
   if (di.kind === 'public') return `${fmt(t)} · ${esc(di.label)}: a day off.`;
   if (di.kind === 'holiday') return `${fmt(t)} · ${esc(di.label)}: a light day, if you feel like it.`;
-  if (di.kind === 'weekend') return `${fmt(t)} · Weekend: nothing planned.`;
+  if (di.kind === 'weekend') return `${fmt(t)} · Weekend: one practice session today.`;
   return `${fmt(t)} · ${name} is a ${di.subject} day.`;
 }
 
@@ -2970,8 +2970,8 @@ function renderOnboard() {
     h = `${hello('How it works', '')}
       <div class="card"><ul class="small">
         <li><b>Two starting points first</b>, one for maths and one for science. They are not tests. They find what you already know, so you skip it.</li>
-        <li><b>One session on school days.</b> Maths on Monday, Wednesday and Friday. Science on Tuesday and Thursday. Weekends and holidays are optional.</li>
-        <li><b>Over summer it is all optional</b> until school starts on ${fmt(COURSE.cal.fullStart)}. A few sessions now just gets you ahead.</li>
+        <li><b>One session on school days.</b> Maths on Monday, Wednesday and Friday. Science on Tuesday and Thursday. At the weekend it is a practice session.</li>
+        <li><b>Over summer it is one session a day</b>, weekends too, until school starts on ${fmt(COURSE.cal.fullStart)}. Every lesson now gets you ahead.</li>
         <li><b>Your streak</b> counts the days you finish a session. Weekends, holidays and days off never break it.</li>
         <li><b>XP and levels.</b> Right answers, lessons and kitchen labs earn XP, and levels unlock new avatars, frames and colours.</li>
         <li><b>Stars on your map.</b> One for learning a lesson, more for remembering it when it comes back later.</li>
@@ -3130,7 +3130,7 @@ function renderPlan() {
         const s = d === t && tp.subject ? tp.subject : di.subject, l = q[s].shift();
         w = l ? `${SUBJ[s]}: ${esc(l.title)}${l.ready ? '' : ' (being written)'}` : `${SUBJ[s]}: practice`;
       }
-    } else w = di.kind === 'weekend' ? 'Free' : `${esc(di.label)}${di.light && d >= t ? ': an optional short session' : ''}`;
+    } else w = di.kind === 'weekend' ? 'Practice session' : `${esc(di.label)}${di.light && d >= t ? ': an optional short session' : ''}`;
     wk.push(`<li><span class="day">${fmt(d)}</span><span class="grow small">${w}</span>${d === t ? '<span class="chip acc">today</span>' : ''}</li>`);
   }
   // terms and holidays
@@ -3251,7 +3251,8 @@ function parentGateCard(st, g) {
   else now = `<b>Locked</b> until she finishes a session and reaches her daily goal. ${sofar}`;
   if (!d.free && !(sh && sh.open) && !e.both) btn = '<button class="btn small soft" data-action="parent-open">Open it for today</button>';
   if (!d.free && dayOff(t, st)) now += ' She marked today as a day off: that keeps her streak, but does not open it.';
-  const coming = Object.keys(g.freeDays || {}).filter((x) => x > t && isoWd(x) <= 5).sort().slice(0, 3)
+  const everyDay = (g.days || [1, 2, 3, 4, 5]).length >= 7;
+  const coming = Object.keys(g.freeDays || {}).filter((x) => x > t && (g.days || [1, 2, 3, 4, 5]).includes(isoWd(x))).sort().slice(0, 4)
     .map((x) => `${fmt(x)} (${esc(g.freeDays[x])})`);
   const ids = g.services || Object.keys(GATE_NAMES), live = g.live && g.live.svc;
   const tl = g.live && typeof g.live.tlds === 'number' ? g.live.tlds : null;
@@ -3266,7 +3267,7 @@ function parentGateCard(st, g) {
     ${g.error ? `<p class="small" style="margin-top:6px"><span class="chip warn">Problem</span> Could not reach NextDNS at ${when(g.error.at)}: ${esc(g.error.msg)}. The sheet tries again every 10 minutes.</p>` : ''}
     ${g.tz && g.tz !== 'Pacific/Auckland' ? `<p class="small muted" style="margin-top:6px">Her laptop is on ${esc(g.tz)} time, so her day starts and ends at midnight there.</p>` : ''}
     <p class="small" style="margin-top:12px"><b>What it locks</b></p>${mode}
-    <details class="how"><summary>How it works</summary><p>Monday to Friday, ${full ? "every website except Briar's Learning is blocked on her laptop" : 'YouTube and Roblox are blocked on her laptop'} from midnight until she finishes a session (a lesson, practice, starting point, boss round or kitchen lab) and reaches her daily goal of ${GOAL} XP. Then ${full ? 'everything opens' : 'they open'} for the rest of the day. If nothing new is ready for her to do, the daily goal alone opens it (times tables get her there). Weekends and public holidays are open all day${coming.length ? `; the next weekday ones are ${coming.join(', ')}` : ''}. A day she marks off keeps her streak but does not open it.</p>
+    <details class="how"><summary>How it works</summary><p>${everyDay ? 'Every day, weekends included' : 'Monday to Friday'}, ${full ? "every website except Briar's Learning is blocked on her laptop" : 'YouTube and Roblox are blocked on her laptop'} from midnight until she finishes a session (a lesson, practice, starting point, boss round or kitchen lab) and reaches her daily goal of ${GOAL} XP. Then ${full ? 'everything opens' : 'they open'} for the rest of the day. If nothing new is ready for her to do, the daily goal alone opens it (times tables get her there). ${everyDay ? `Only the days off set in the sheet are open all day${coming.length ? `; the next ones are ${coming.join(', ')}` : ''}` : `Weekends and public holidays are open all day${coming.length ? `; the next weekday ones are ${coming.join(', ')}` : ''}`}. A day she marks off keeps her streak but does not open it.</p>
       <p>Open it for today lasts until midnight; Lock it again undoes it, unless she has earned it by then. ${full ? 'To keep one site open all the time (WhatsApp, say), add it to the allowlist in NextDNS: my.nextdns.io, then Briar\'s laptop, then Allowlist. ' : ''}A block or unblock you make by hand in NextDNS stays until midnight, except that earning the unlock still opens it; the allowlist stays as you leave it. Allow a few minutes after any change for her laptop to catch up.</p></details></div>`;
 }
 // Dad's real rewards: what, at which level, when she reached it and whether he has given it
