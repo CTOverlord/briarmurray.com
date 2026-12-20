@@ -3,7 +3,7 @@
    Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
 'use strict';
 
-const VERSION = '353c9f7e76';
+const VERSION = 'f92568ff83';
 const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
   parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later', gate: 'briar-learn-gate',
   rewards: 'briar-learn-rewards' };
@@ -3592,6 +3592,7 @@ chAdd('top', 'dress-sun', 'Sunshine dress', 180, chDress('#f7c843', '#fff'));
 chAdd('top', 'dress-berry', 'Berry dress', 180, chDress('#c2356f', '#f7c843'));
 chAdd('top', 'jacket-red', 'Ski jacket', 200, chJacket('#e2483d', '#2f3b55'));
 chAdd('top', 'jacket-aqua', 'Powder day jacket', 200, chJacket('#25b6c9', '#f2c230'));
+chAdd('top', 'tee-festive', 'Festive tee', 120, chTee('#c2372d', '<path d="M68 146l8-6 8 6 8-6 8 6 8-6 8 6 8-6 8 6" fill="none" stroke="#fff" stroke-width="3"/>' + chStar(100, 166, 10, '#f7d94c')), { since: '2026-12-21' });
 chAdd('top', 'dress-gold', 'Gold party dress', 320, chDress('#e9b949', '#fff', chStar(84, 196, 6, '#fff') + chStar(116, 190, 5, '#fff') + chStar(102, 208, 4, '#fff') + chStar(100, 146, 5, '#fff')), { streak: 5 });
 
 chAdd('bottom', 'shorts-navy', 'Navy shorts', 0, chShorts('#2f3b6b'));
@@ -3622,6 +3623,7 @@ chAdd('hat', 'beanie-snow', 'Snowy beanie', 100, chBeanie('#f1f3f7', '#25b6c9'))
 chAdd('hat', 'sun', 'Sun hat', 100, '<ellipse cx="100" cy="56" rx="64" ry="11" fill="#f0d9a0"/><path d="M66 56q0-30 34-30t34 30z" fill="#f0d9a0"/><path d="M66 50q34-10 68 0v6q-34-10-68 0z" fill="#e2483d"/>');
 chAdd('hat', 'cricket', 'Cricket cap', 110, chCap('#1f6b3f'));
 chAdd('hat', 'helmet', 'Ski helmet', 160, '<path d="M56 80q-4-52 44-52t44 52q-6-10-12-12q-32-12-64 0q-6 2-12 12z" fill="#e2483d"/><path d="M96 28h8v29h-8z" fill="#fff" opacity=".85"/>');
+chAdd('hat', 'santa', 'Santa hat', 130, '<path d="M60 64q6-42 44-40q26 2 40 22l-8 8q-6-8-14-10q12 8 18 20z" fill="#d6312b"/><path d="M57 58q43-14 86 0v12q-43-14-86 0z" fill="#fff"/><circle cx="142" cy="48" r="9" fill="#fff"/>', { since: '2026-12-21' });
 chAdd('hat', 'crown', 'Crown', 400, '<path d="M72 44l4-26 12 14 12-20 12 20 12-14 4 26z" fill="#f2c230"/><rect x="72" y="40" width="56" height="8" rx="3" fill="#e0a91a"/><circle cx="88" cy="44" r="3" fill="#e2483d"/><circle cx="100" cy="44" r="3" fill="#4aa3e8"/><circle cx="112" cy="44" r="3" fill="#58c9a3"/>', { streak: 10 });
 
 chAdd('face', 'glasses', 'Round glasses', 70, '<g fill="#fff" fill-opacity=".25" stroke="#3a3a4a" stroke-width="3"><circle cx="86" cy="83" r="11"/><circle cx="114" cy="83" r="11"/></g><path d="M97 83h6" stroke="#3a3a4a" stroke-width="3"/>');
@@ -3640,6 +3642,7 @@ chAdd('hold', 'icecream', 'Ice cream', 80, '<path d="M129 172l9 28 9-28z" fill="
 chAdd('hold', 'bat', 'Cricket bat', 130, '<g transform="rotate(-18 138 186)"><rect x="134" y="150" width="8" height="40" rx="3" fill="#3b3b46"/><path d="M129 186h18v58a9 9 0 0 1-18 0z" fill="#e6c48f"/><path d="M138 192v50" stroke="#cfa868" stroke-width="2"/></g>');
 chAdd('hold', 'skis', 'Skis', 160, '<rect x="140" y="64" width="9" height="200" rx="4.5" fill="#e0457b"/><rect x="152" y="64" width="9" height="200" rx="4.5" fill="#e0457b"/><rect x="139" y="176" width="11" height="10" rx="2" fill="#2b2b36"/><rect x="151" y="176" width="11" height="10" rx="2" fill="#2b2b36"/>');
 chAdd('hold', 'wand', 'Star wand', 180, '<path d="M138 190L158 142" stroke="#8a5cd6" stroke-width="4" stroke-linecap="round"/>' + chStar(160, 136, 13, '#f7d94c'), { streak: 3 });
+chAdd('hold', 'candycane', 'Candy cane', 80, '<path d="M140 198V146a10 10 0 0 1 20 0v6" fill="none" stroke="#c9ccd4" stroke-width="9" stroke-linecap="round"/><path d="M140 198V146a10 10 0 0 1 20 0v6" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/><path d="M140 198V146a10 10 0 0 1 20 0v6" fill="none" stroke="#e2312d" stroke-width="7" stroke-dasharray="6 6"/>', { since: '2026-12-21' });
 chAdd('hold', 'trophy', 'Trophy', 300, '<path d="M124 150h28v12a14 14 0 0 1-28 0z" fill="#f2c230"/><path d="M124 154h-6a6 6 0 0 0 6 10M152 154h6a6 6 0 0 1-6 10" fill="none" stroke="#f2c230" stroke-width="3"/><rect x="135" y="174" width="6" height="10" fill="#e0a91a"/><rect x="128" y="183" width="20" height="6" rx="2" fill="#e0a91a"/>', { streak: 7 });
 
 chAdd('pet', 'hamster', 'Hamster', 120, chPet('🐹'));
@@ -3650,6 +3653,7 @@ chAdd('pet', 'penguin', 'Penguin', 220, chPet('🐧'));
 chAdd('pet', 'fox', 'Fox', 260, chPet('🦊'));
 chAdd('pet', 'unicorn', 'Unicorn', 400, chPet('🦄'), { streak: 5 });
 chAdd('pet', 'dragon', 'Dragon', 500, chPet('🐉'), { streak: 7 });
+chAdd('pet', 'reindeer', 'Reindeer', 240, chPet('🦌'), { since: '2026-12-21' });
 
 chAdd('place', 'room', 'Her room', 0, '<rect width="200" height="280" fill="#fdf1dc"/><rect x="14" y="26" width="46" height="46" rx="5" fill="#cfe9fb"/><path d="M37 26v46M14 49h46" stroke="#fff" stroke-width="3"/><rect y="238" width="200" height="42" fill="#ead3ae"/><ellipse cx="100" cy="264" rx="74" ry="11" fill="#f3a6b8" opacity=".55"/>');
 chAdd('place', 'beach', 'The beach', 150, '<rect width="200" height="280" fill="#bfe6ff"/><circle cx="162" cy="44" r="20" fill="#ffd34d"/><rect y="150" width="200" height="70" fill="#4bb5d8"/><path d="M0 166q25-8 50 0t50 0t50 0t50 0" fill="none" stroke="#fff" stroke-width="2.5" opacity=".7"/><rect y="214" width="200" height="66" fill="#f4e0a8"/>');
@@ -3658,6 +3662,7 @@ chAdd('place', 'snow', 'Ski field', 180, '<rect width="200" height="280" fill="#
 chAdd('place', 'lake', 'Lake at sunset', 200, '<rect width="200" height="280" fill="#ffd08a"/><rect width="200" height="110" fill="#f79a5c"/><rect width="200" height="70" fill="#d9617c"/><rect width="200" height="34" fill="#7d4f9c"/><circle cx="100" cy="152" r="22" fill="#fff0bf"/><path d="M0 170l40-52 30 30 40-60 50 56 40-30v56z" fill="#3b3f6b"/><rect y="168" width="200" height="64" fill="#6f7fc0"/><rect x="86" y="176" width="28" height="4" rx="2" fill="#fff0bf" opacity=".8"/><rect x="91" y="188" width="18" height="3" rx="1.5" fill="#fff0bf" opacity=".6"/><rect y="230" width="200" height="50" fill="#4f6b45"/>');
 chAdd('place', 'rainbow', 'Rainbow hill', 220, '<rect width="200" height="280" fill="#d9f0ff"/><g fill="none" stroke-width="9"><circle cx="100" cy="236" r="118" stroke="#ef5b5b"/><circle cx="100" cy="236" r="109" stroke="#f6a13c"/><circle cx="100" cy="236" r="100" stroke="#f7d94c"/><circle cx="100" cy="236" r="91" stroke="#5bc470"/><circle cx="100" cy="236" r="82" stroke="#4aa3e8"/><circle cx="100" cy="236" r="73" stroke="#8a6bd8"/></g><path d="M0 236q100-40 200 0v44h-200z" fill="#7ccf73"/>');
 chAdd('place', 'space', 'Outer space', 280, '<rect width="200" height="280" fill="#1b1740"/><g fill="#fff"><circle cx="22" cy="30" r="1.8"/><circle cx="60" cy="58" r="1.4"/><circle cx="96" cy="20" r="1.8"/><circle cx="30" cy="120" r="1.4"/><circle cx="178" cy="118" r="1.8"/><circle cx="120" cy="150" r="1.2"/><circle cx="16" cy="190" r="1.6"/><circle cx="186" cy="200" r="1.4"/></g><circle cx="158" cy="56" r="22" fill="#f2a65a"/><ellipse cx="158" cy="56" rx="36" ry="8" fill="none" stroke="#f7d9a8" stroke-width="3"/><ellipse cx="100" cy="292" rx="170" ry="56" fill="#8d8aa8"/><circle cx="40" cy="266" r="8" fill="#7a7796"/><circle cx="164" cy="270" r="6" fill="#7a7796"/>');
+chAdd('place', 'xmas-eve', 'Christmas Eve', 320, '<rect width="200" height="280" fill="#1f2a52"/><g fill="#fff"><circle cx="24" cy="34" r="2"/><circle cx="62" cy="70" r="1.6"/><circle cx="132" cy="26" r="1.8"/><circle cx="118" cy="100" r="1.4"/><circle cx="28" cy="150" r="2"/><circle cx="70" cy="206" r="1.6"/><circle cx="134" cy="180" r="1.6"/><circle cx="18" cy="210" r="1.8"/></g><circle cx="168" cy="46" r="16" fill="#fff4cc"/><rect y="226" width="200" height="54" fill="#eef4fb"/><path d="M0 238q50-12 100 0t100 0v42h-200z" fill="#fff"/><rect x="167" y="212" width="10" height="18" fill="#7a4a2c"/><path d="M172 112l-18 38h10l-14 30h10l-14 34h52l-14-34h10l-14-30h10z" fill="#1f7a4a"/><circle cx="166" cy="158" r="3" fill="#f2545b"/><circle cx="180" cy="170" r="3" fill="#f7d94c"/><circle cx="160" cy="196" r="3" fill="#4aa3e8"/><circle cx="186" cy="204" r="3" fill="#f2545b"/><circle cx="174" cy="188" r="3" fill="#fff"/>' + chStar(172, 110, 9, '#f7d94c'), { streak: 7, since: '2026-12-21' });
 
 const CH_BY = {};
 CH_ITEMS.forEach((it) => { CH_BY[it.id] = it; });
