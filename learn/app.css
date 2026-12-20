@@ -485,3 +485,52 @@ body.arc-on main { max-width: 992px; padding-top: 12px; }
   .arc-tile { font-size: .78rem; padding: 6px 2px; }
   .arc-tile svg { width: 44px; height: 44px; }
 }
+
+/* ---------- My character and its shop (app/js/45-character.js, added 20 December 2026) ---------- */
+.ch-svg { display: block; width: 100%; height: auto; border-radius: 14px; }
+.ch-page { display: grid; gap: 14px; }
+.ch-side { display: flex; gap: 16px; align-items: center; }
+.ch-stage { flex: 0 0 150px; max-width: 40vw; }
+.ch-stage .ch-svg { border: 1px solid var(--line); box-shadow: var(--shadow); }
+.ch-info { flex: 1; min-width: 0; }
+.ch-main { min-width: 0; }
+@media (min-width: 860px) { /* on her laptop she stays in view beside the shop while the shelves scroll */
+  .ch-page { grid-template-columns: 264px minmax(0, 1fr); align-items: start; gap: 18px; }
+  .ch-side { position: sticky; top: 84px; flex-direction: column; align-items: stretch; }
+  .ch-stage { flex: none; max-width: none; }
+}
+.ch-info .flame { width: 18px; height: 18px; vertical-align: -3px; }
+.ch-wallet { font-size: 2rem; font-weight: 850; color: var(--gold); line-height: 1.15; }
+.ch-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.ch-chip { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; min-height: 38px; padding: 0 14px; font: inherit; font-size: .9rem; font-weight: 650; cursor: pointer; }
+.ch-chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.ch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 10px; }
+.ch-item { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 2px solid var(--line); border-radius: 14px; padding: 8px 6px 10px; background: var(--panel-2); color: var(--ink); font: inherit; text-align: center; cursor: pointer; }
+.ch-item .ch-prev { display: block; width: 100%; max-width: 104px; }
+.ch-item b { font-size: .86rem; line-height: 1.25; }
+.ch-item.on { border-color: var(--accent); background: var(--soft); }
+.ch-item.locked .ch-prev { filter: grayscale(.75); opacity: .7; }
+.ch-price { font-size: .86rem; font-weight: 800; color: var(--gold); }
+.ch-price.short { color: var(--dim); font-weight: 650; }
+.ch-price s { color: var(--dim); font-weight: 600; margin-right: 3px; }
+.ch-tag { font-size: .76rem; font-weight: 700; border-radius: 999px; padding: 2px 10px; background: var(--line); color: var(--dim); }
+.ch-tag.on { background: var(--accent); color: var(--accent-ink); }
+.ch-tag.buy { background: var(--gold); color: #1b1d23; }
+.ch-tag.lock { background: var(--warn-soft); color: var(--warn); }
+.ch-card { display: flex; gap: 16px; align-items: center; }
+.ch-card .grow { flex: 1; min-width: 0; }
+.ch-card .step-nav .btn { flex: 0 0 auto; }
+.ch-mini { flex: 0 0 84px; display: block; }
+.ch-mini .ch-svg { border: 1px solid var(--line); }
+.ch-sw { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--panel); box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
+.ch-sw.on { box-shadow: 0 0 0 3px var(--accent); }
+.ch-look h3:first-child { margin-top: 0; }
+.ch-name { display: flex; gap: 8px; flex-wrap: wrap; }
+.ch-name input { flex: 1 1 180px; min-width: 0; min-height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: inherit; padding: 0 12px; font: inherit; }
+@media (max-width: 520px) {
+  .ch-side { gap: 12px; }
+  .ch-stage { flex-basis: 116px; }
+  .ch-wallet { font-size: 1.6rem; }
+  .ch-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+  .ch-mini { flex-basis: 64px; }
+}

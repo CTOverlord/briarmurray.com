@@ -3,7 +3,7 @@
    Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
 'use strict';
 
-const VERSION = 'b5eeaf58af';
+const VERSION = '27c7bf47c7';
 const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
   parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later', gate: 'briar-learn-gate',
   rewards: 'briar-learn-rewards' };
@@ -104,6 +104,8 @@ function blankState() {
     best: {},     // fluency personal bests -> { secs, t }
     arcade: {},   // Comet Patrol (35-arcade.js): best score, games played, chosen ship and laser, sound, question level
     log: [],      // everything she does that earns XP: { id, t, date, kind, xp, counts, ... }
+    buys: [],     // what she has bought for her character (45-character.js): { id, item, cost, t, date }
+    char: null,   // her character's name, look and what she is wearing; the copy she changed last wins
     misses: [], followups: [], flags: [] };
 }
 function loadState() {
@@ -339,7 +341,9 @@ function mergeStates(a, b) {
   }
   // every entry from both copies; for the same id the newer copy's entry wins
   const union = (x = [], y = []) => { const m = new Map(); y.concat(x).forEach((e) => m.set(e.id, e)); return [...m.values()].sort((p, q) => (p.t || 0) - (q.t || 0)); };
-  for (const k of ['log', 'misses', 'followups', 'flags']) base[k] = union(base[k], oth[k]);
+  for (const k of ['log', 'buys', 'misses', 'followups', 'flags']) base[k] = union(base[k], oth[k]);
+  // her character (45-character.js): the look and outfit from the copy where she last changed them
+  if (oth.char && (oth.char.setAt || 0) > ((base.char || {}).setAt || 0)) base.char = clone(oth.char);
   base.profile.daysOff = [...new Set([...(base.profile.daysOff || []), ...(((oth.profile || {}).daysOff) || [])])].sort();
   // Comet Patrol: ship, laser and sound from the copy where she last changed them; the higher rank, game count and best
   if (base.arcade || oth.arcade) {
@@ -1198,6 +1202,7 @@ function renderDone() {
       ${STREAK_MILESTONES[info.now] ? `<p class="small" style="margin-top:6px">${STREAK_MILESTONES[info.now]}</p>` : ''}</div>` : ''}
     <div class="card"><div class="goal">${goalRing(xpOn(today()))}<div><b>Today: ${xpOn(today())} of ${GOAL} XP</b><p class="small muted">${xpOn(today()) >= GOAL ? 'Daily goal reached.' : `${GOAL - xpOn(today())} more for the daily goal.`}</p></div></div></div>
     <div data-slot="gate" data-where="done">${gateCard('done')}</div>
+    ${charDoneCard(r.xp + (f.goal ? XP.goal : 0))}
     ${extra}
     <div class="step-nav col"><a class="btn" href="#/today" data-action="home">Back to Today</a>
       ${r.kind !== 'boss' && bossReady() ? `<button class="btn soft" data-action="boss">${th.bossIcon} ${th.boss} is ready</button>` : ''}
@@ -2867,7 +2872,7 @@ function renderToday() {
   const missed = [1, 2].map((k) => addDays(t, -k)).find((d) => firstDay && d > firstDay && dayState(d, S, info, t) === 'missed');
   const missedHint = missed ? `<div class="card quiet"><p class="small">No session on ${fmt(missed)}. If it was a day off (sport, a trip, feeling unwell), <button class="link small" data-action="day-off-past" data-d="${missed}">mark it as a day off</button> and it will not break your streak.</p></div>` : '';
   const game = `<div class="card quiet"><div class="row between"><span class="small">Two minutes spare? A times tables round earns XP.</span><a class="btn small soft" href="#/games">Play</a></div></div>`;
-  app().innerHTML = `${hello(`Kia ora, ${esc(S.profile.name || 'Briar')}`, dayLine(t, di))}${main}<div data-slot="gate" data-where="today">${gateCard('today')}</div>${boss}${labs}<div class="section">${streakCard()}</div>${missedHint}${goalLevelCard()}<div data-slot="reward">${rewardCard()}</div><div class="section">${game}</div>
+  app().innerHTML = `${hello(`Kia ora, ${esc(S.profile.name || 'Briar')}`, dayLine(t, di))}${main}<div data-slot="gate" data-where="today">${gateCard('today')}</div>${boss}${labs}<div class="section">${streakCard()}</div>${missedHint}${goalLevelCard()}<div data-slot="reward">${rewardCard()}</div>${charCard()}<div class="section">${game}</div>
     <div data-slot="install" data-where="today">${installCard('today')}</div>`;
 }
 
@@ -3190,6 +3195,7 @@ function renderMe() {
   const offs = (S.profile.daysOff || []).filter((d) => d >= COURSE.cal.fullStart || d >= addDays(today(), -60));
   app().innerHTML = `<section class="hello">${avatarHTML(S, 72)}<div><h1>${esc(S.profile.name || 'Briar')}</h1><p class="sub">Level ${lv.level} · ${tot} XP</p></div></section>
     <div class="card"><div class="bar gold"><i style="width:${Math.round((100 * lv.into) / lv.need)}%"></i></div><p class="small muted" style="margin-top:6px">${lv.need - lv.into} XP to level ${lv.level + 1}.</p></div>
+    ${charCard()}
     <div class="card"><h2>Your locker</h2><p class="small muted">Everything here is earned with XP. Tap one to use it.</p>
       <h3>Avatars</h3><div class="locker">${avatars.map(item).join('')}</div>
       <h3>Frames</h3><div class="locker">${frames.map(item).join('')}</div>
@@ -3231,6 +3237,7 @@ function renderParent() {
       <div class="row" style="margin-top:10px"><button class="btn small soft" data-action="parent-refresh">Refresh now</button></div></div>
     ${parentGateCard(st, cached.gate)}
     ${parentRewardsCard(st, cached.rewards || [])}
+    ${hasProgress(cached.state) ? charParentCard(st) : ''}
     ${hasProgress(cached.state) ? parentBody(st) : ''}`;
 }
 // the lock as the sheet last set it, and as NextDNS itself last reported it, so a change by hand shows; Dad's buttons
@@ -3485,6 +3492,319 @@ function buildSummary(st) {
   return { summary, sessions, skills, start, boss, labs, flags };
 }
 
+/* ---------------- My character: a girl she names, dresses and shops for with her XP (added 20 December 2026) ----------------
+   Briar asked for a character she can buy clothes and other things for with the XP she earns.
+
+   How the money works: XP to spend = every XP she has ever earned, less what she has spent here. Spending NEVER lowers
+   her level, her daily goal, Dad's real rewards or the lock on her laptop: those all read the log, and nothing here
+   writes to the log. A purchase is one line in S.buys ({ id: 'buy-<item>', item, cost, t, date }), merged between
+   copies like the log (same id = same purchase, so buying on two devices never charges twice). Her look and what she
+   is wearing live in S.char, and the copy she changed last wins.
+
+   Adding things to the shop is the weekly rewards agent's job (projects/learning-rewards/README.md). The rules:
+   - one chAdd(...) line per item, in CH_ITEMS below. Never change or remove an id that has shipped: she may own it.
+   - price 0 = a starter everybody owns. `streak: n` = it can only be bought while her streak is n days or more
+     (once bought it is hers for good). That is one way keeping up to date pays. The other is the streak sale
+     (CH_SALE): a streak of 3 days takes 10% off every price in the shop, and 7 days takes 20% off. A purchase
+     records the price she actually paid, so the sale never needs undoing.
+   - every drawing is plain SVG in a 200 x 280 box with no ids, gradients or scripts; {skin}, {hair} and {tie} are
+     swapped for her colours. Check a new item on all five hair styles before it ships.
+   - nothing in this file may throw into a lesson: every entry point used by other files is wrapped (charSafe). */
+
+const CH_SKIN = ['#f9dcc4', '#f0c8a0', '#dba878', '#b97c50', '#8a5a3c'];
+const CH_HAIRCOL = { brown: '#6b4226', blonde: '#e3b95c', black: '#2b2320', red: '#b5482a', chestnut: '#8a4b2a', sandy: '#c99a5b' };
+const CH_HAIRCOL_NAMES = { brown: 'Brown', blonde: 'Blonde', black: 'Black', red: 'Red', chestnut: 'Chestnut', sandy: 'Sandy' };
+const CH_SLOTS = [['top', 'Tops'], ['bottom', 'Bottoms'], ['shoes', 'Shoes'], ['hat', 'Hats'], ['face', 'Glasses'], ['dye', 'Hair colour'],
+  ['hold', 'In her hand'], ['pet', 'Pets'], ['place', 'Places']];
+const CH_START = { top: 'top-tee-sky', bottom: 'bottom-shorts-navy', shoes: 'shoes-sneak-white', place: 'place-room' };
+const CH_MUST = ['top', 'bottom', 'place']; // she always has one of these on
+const CH_ON_WORD = { pet: 'With her', place: 'Here now', hold: 'Holding', dye: 'On now' };
+const CH_ZOOM = { top: '30 30 140 196', bottom: '40 112 120 168', hat: '30 0 140 196', face: '40 0 120 168', dye: '30 0 140 196', hair: '30 0 140 196', shoes: '50 140 100 140', hold: '70 60 130 182', pet: '0 140 100 140' };
+
+function chShade(hex, f) { // f below 1 is darker, above 1 is lighter
+  const n = parseInt(hex.slice(1), 16);
+  return '#' + [16, 8, 0].map((s) => Math.max(0, Math.min(255, Math.round(((n >> s) & 255) * f))).toString(16).padStart(2, '0')).join('');
+}
+function chStar(cx, cy, r, fill) {
+  let p = '';
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, q = i % 2 ? r * 0.45 : r; p += `${i ? 'L' : 'M'}${(cx + q * Math.cos(a)).toFixed(1)} ${(cy + q * Math.sin(a)).toFixed(1)}`; }
+  return `<path d="${p}Z" fill="${fill}"/>`;
+}
+
+/* ---- her body (drawn in this order: place, pet, hair behind, legs, shoes, bottom, neck, top, arms, sleeves, head, face, hair in front, glasses, hat, hand) ---- */
+const CH_LEGS = '<rect x="82" y="184" width="15" height="72" rx="7" fill="{skin}"/><rect x="103" y="184" width="15" height="72" rx="7" fill="{skin}"/><ellipse cx="87" cy="258" rx="11" ry="6" fill="{skin}"/><ellipse cx="113" cy="258" rx="11" ry="6" fill="{skin}"/>';
+const CH_NECK = '<rect x="92" y="108" width="16" height="20" fill="{skin}"/>';
+const CH_ARMS = '<rect x="54" y="128" width="16" height="62" rx="8" fill="{skin}"/><rect x="130" y="128" width="16" height="62" rx="8" fill="{skin}"/>';
+const CH_HEAD = '<circle cx="60" cy="84" r="6.5" fill="{skin}"/><circle cx="140" cy="84" r="6.5" fill="{skin}"/><circle cx="100" cy="78" r="40" fill="{skin}"/>';
+const CH_FACE = '<ellipse cx="86" cy="83" rx="5" ry="6.5" fill="#2b2320"/><ellipse cx="114" cy="83" rx="5" ry="6.5" fill="#2b2320"/><circle cx="87.8" cy="80.6" r="1.9" fill="#fff"/><circle cx="115.8" cy="80.6" r="1.9" fill="#fff"/>'
+  + '<path d="M91 99q9 8 18 0" fill="none" stroke="#b0503c" stroke-width="3" stroke-linecap="round"/><circle cx="73" cy="95" r="6.5" fill="#ff8fa3" opacity=".4"/><circle cx="127" cy="95" r="6.5" fill="#ff8fa3" opacity=".4"/>';
+const CH_FRINGE = '<path d="M58 84Q54 32 100 32Q146 32 142 84Q138 62 120 56Q104 68 82 58Q64 62 58 84Z" fill="{hair}"/>';
+const CH_HAIRS = {
+  long: { name: 'Long', back: '<path d="M56 76Q50 152 66 170L134 170Q150 152 144 76Z" fill="{hair}"/>', front: CH_FRINGE },
+  bob: { name: 'Bob', back: '<path d="M56 76Q50 122 70 128L130 128Q150 122 144 76Z" fill="{hair}"/>', front: CH_FRINGE },
+  pony: { name: 'Ponytail', back: '<path d="M134 50q40 2 34 52q-3 24-20 34q8-34-4-56z" fill="{hair}"/>', front: CH_FRINGE + '<circle cx="140" cy="60" r="5" fill="{tie}"/>' },
+  plaits: { name: 'Plaits', back: '', front: CH_FRINGE + '<rect x="50" y="84" width="15" height="78" rx="7.5" fill="{hair}"/><rect x="135" y="84" width="15" height="78" rx="7.5" fill="{hair}"/><rect x="50" y="146" width="15" height="7" rx="3" fill="{tie}"/><rect x="135" y="146" width="15" height="7" rx="3" fill="{tie}"/>' },
+  buns: { name: 'Space buns', back: '<circle cx="66" cy="44" r="16" fill="{hair}"/><circle cx="134" cy="44" r="16" fill="{hair}"/>', front: CH_FRINGE },
+};
+
+/* ---- shapes the shop's things are built from ---- */
+const chNeckline = '<path d="M89 124q11 12 22 0z" fill="{skin}"/>';
+const chBody = (c) => `<path d="M78 124h44a10 10 0 0 1 10 10v54h-64v-54a10 10 0 0 1 10-10z" fill="${c}"/>`;
+const chSleeves = (c, h) => `<rect x="52" y="124" width="20" height="${h}" rx="9" fill="${c}"/><rect x="128" y="124" width="20" height="${h}" rx="9" fill="${c}"/>`;
+const chTee = (c, extra = '') => ({ svg: chBody(c) + chNeckline + extra, over: chSleeves(c, 28) });
+const chHoodie = (c) => { const d = chShade(c, 0.78); return { svg: chBody(c) + `<path d="M82 124q18 18 36 0l8 4q-26 26-52 0z" fill="${d}"/><path d="M84 164h32l5 18h-42z" fill="${d}"/><path d="M94 144v11M106 144v11" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>`, over: chSleeves(c, 58) }; };
+const chJacket = (c, c2) => ({ svg: chBody(c) + `<path d="M68 160h64v28h-64z" fill="${c2}"/><path d="M100 126v62" stroke="#fff" stroke-width="2.5"/><path d="M86 124q14 10 28 0l4 5q-18 14-36 0z" fill="${c2}"/>`,
+  over: chSleeves(c, 58) + `<rect x="52" y="170" width="20" height="12" rx="6" fill="${c2}"/><rect x="128" y="170" width="20" height="12" rx="6" fill="${c2}"/>` });
+const chDress = (c, trim, extra = '') => ({ svg: `<path d="M78 124h44a10 10 0 0 1 10 10l16 84h-96l16-84a10 10 0 0 1 10-10z" fill="${c}"/>${chNeckline}<rect x="66" y="164" width="68" height="8" rx="4" fill="${trim}"/>${extra}`, over: chSleeves(c, 20), dress: true });
+const chShorts = (c) => `<path d="M70 182h60v22a5 5 0 0 1-5 5h-19l-6-13-6 13h-19a5 5 0 0 1-5-5z" fill="${c}"/>`;
+const chJeans = (c, extra = '') => `<path d="M72 182h56v66a4 4 0 0 1-4 4h-21l-3-44-3 44h-21a4 4 0 0 1-4-4z" fill="${c}"/>${extra}`;
+const chLeggings = (c) => `<rect x="74" y="182" width="52" height="18" rx="6" fill="${c}"/><rect x="81" y="186" width="17" height="66" rx="7" fill="${c}"/><rect x="102" y="186" width="17" height="66" rx="7" fill="${c}"/>`;
+const chSkirt = (c, extra = '') => `<path d="M70 182h60l10 34h-80z" fill="${c}"/>${extra}`;
+const chSneak = (c, sole = '#fff') => [87, 113].map((x) => `<ellipse cx="${x}" cy="256" rx="14" ry="8" fill="${c}"/><rect x="${x - 14}" y="258" width="28" height="6" rx="3" fill="${sole}"/>`).join('');
+const chBoot = (c, h, extra = '') => [[79, 87], [101, 113]].map(([x, cx]) => `<rect x="${x}" y="${260 - h}" width="20" height="${h}" rx="6" fill="${c}"/><ellipse cx="${cx}" cy="257" rx="14" ry="7.5" fill="${c}"/><rect x="${cx - 14}" y="259" width="28" height="5" rx="2.5" fill="${chShade(c, 0.6)}"/>`).join('') + extra;
+const chJandal = (c) => [87, 113].map((x) => `<rect x="${x - 12}" y="260" width="24" height="5" rx="2.5" fill="${c}"/><path d="M${x - 8} 259l8-7 8 7" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`).join('');
+const chBeanie = (c, pom) => `<path d="M58 66q-2-40 42-40t42 40q-42-14-84 0z" fill="${c}"/><path d="M57 60q43-16 86 0v10q-43-16-86 0z" fill="${chShade(c, 0.75)}"/><circle cx="100" cy="22" r="10" fill="${pom}"/>`;
+const chCap = (c) => `<path d="M60 62q0-32 40-32t40 32z" fill="${c}"/><path d="M60 62h80q20 2 26 12h-70q-36 0-36-12z" fill="${chShade(c, 0.7)}"/><circle cx="100" cy="30" r="3.5" fill="${chShade(c, 0.7)}"/>`;
+const chBow = (c) => `<path d="M130 46l-18-11v22zM130 46l18-11v22z" fill="${c}"/><circle cx="130" cy="46" r="6" fill="${chShade(c, 0.75)}"/>`;
+const chPet = (e) => `<ellipse cx="30" cy="267" rx="20" ry="4.5" fill="#000" opacity=".12"/><text x="30" y="264" font-size="46" text-anchor="middle">${e}</text>`;
+const chHeart = 'M86 94c-16-10-13-22-5.5-22c3 0 5.5 2 5.5 5c0-3 2.5-5 5.5-5c7.5 0 10.5 12-5.5 22z';
+
+/* ---- the shop ---- */
+const CH_ITEMS = [];
+const chAdd = (slot, id, name, price, parts, more) => CH_ITEMS.push(Object.assign({ id: `${slot}-${id}`, slot, name, price }, typeof parts === 'string' ? { svg: parts } : parts, more || {}));
+
+chAdd('top', 'tee-sky', 'Sky tee', 0, chTee('#6fb7ee'));
+chAdd('top', 'tee-coral', 'Coral tee', 50, chTee('#f2705d'));
+chAdd('top', 'tee-mint', 'Mint tee', 50, chTee('#58c9a3'));
+chAdd('top', 'tee-stripe', 'Stripy tee', 80, chTee('#2f4b8f', '<path d="M68 144h64M68 158h64M68 172h64" stroke="#fff" stroke-width="5"/>'));
+chAdd('top', 'tee-star', 'Star tee', 90, chTee('#7a5bd6', chStar(100, 158, 14, '#f7d94c')));
+chAdd('top', 'tee-rainbow', 'Rainbow tee', 110, chTee('#fbfbf7', '<g fill="none" stroke-width="4.5"><path d="M82 172a18 18 0 0 1 36 0" stroke="#ef5b5b"/><path d="M87 172a13 13 0 0 1 26 0" stroke="#f6a13c"/><path d="M92 172a8 8 0 0 1 16 0" stroke="#4aa3e8"/></g>'));
+chAdd('top', 'hoodie-grey', 'Grey hoodie', 120, chHoodie('#8d95a3'));
+chAdd('top', 'cricket', 'Cricket whites', 130, chTee('#fbfbf7', '<path d="M88 124l12 14 12-14 5 3-17 20-17-20z" fill="#dfe3dc"/><path d="M68 152h64" stroke="#1f6b3f" stroke-width="3"/>'));
+chAdd('top', 'hoodie-pink', 'Pink hoodie', 140, chHoodie('#f08ab1'));
+chAdd('top', 'hoodie-teal', 'Teal hoodie', 140, chHoodie('#1aa39a'));
+chAdd('top', 'dress-sun', 'Sunshine dress', 180, chDress('#f7c843', '#fff'));
+chAdd('top', 'dress-berry', 'Berry dress', 180, chDress('#c2356f', '#f7c843'));
+chAdd('top', 'jacket-red', 'Ski jacket', 200, chJacket('#e2483d', '#2f3b55'));
+chAdd('top', 'jacket-aqua', 'Powder day jacket', 200, chJacket('#25b6c9', '#f2c230'));
+chAdd('top', 'dress-gold', 'Gold party dress', 320, chDress('#e9b949', '#fff', chStar(84, 196, 6, '#fff') + chStar(116, 190, 5, '#fff') + chStar(102, 208, 4, '#fff') + chStar(100, 146, 5, '#fff')), { streak: 5 });
+
+chAdd('bottom', 'shorts-navy', 'Navy shorts', 0, chShorts('#2f3b6b'));
+chAdd('bottom', 'shorts-denim', 'Denim shorts', 50, chShorts('#6f9bd1'));
+chAdd('bottom', 'leggings', 'Purple leggings', 80, chLeggings('#6f4fb8'));
+chAdd('bottom', 'jeans', 'Blue jeans', 90, chJeans('#3f6fb0'));
+chAdd('bottom', 'skirt-pink', 'Pink skirt', 90, chSkirt('#f08ab1'));
+chAdd('bottom', 'jeans-black', 'Black jeans', 100, chJeans('#2a2c36'));
+chAdd('bottom', 'cricket', 'Cricket trousers', 100, chJeans('#f4f4ee'));
+chAdd('bottom', 'skirt-tartan', 'Tartan skirt', 110, chSkirt('#c2372d', '<path d="M85 184l-7 32M100 184v32M115 184l7 32M65 200h70" stroke="#fff" stroke-width="2" opacity=".75"/>'));
+chAdd('bottom', 'ski', 'Ski pants', 150, chJeans('#2f3b55', '<path d="M76 196v52M124 196v52" stroke="#25b6c9" stroke-width="3"/>'));
+
+chAdd('shoes', 'sneak-white', 'White sneakers', 0, chSneak('#f4f4f6', '#c9ccd4'));
+chAdd('shoes', 'jandals', 'Jandals', 40, chJandal('#f2705d'));
+chAdd('shoes', 'sneak-red', 'Red sneakers', 60, chSneak('#e2483d'));
+chAdd('shoes', 'sneak-mint', 'Mint sneakers', 60, chSneak('#58c9a3'));
+chAdd('shoes', 'hitop', 'Purple high tops', 90, chBoot('#7a5bd6', 18));
+chAdd('shoes', 'boots-brown', 'Brown boots', 110, chBoot('#8a5a3c', 30));
+chAdd('shoes', 'ski', 'Ski boots', 150, chBoot('#e9e9ee', 34, '<path d="M79 236h20M79 246h20M101 236h20M101 246h20" stroke="#e2483d" stroke-width="3"/>'));
+chAdd('shoes', 'gold', 'Gold sneakers', 220, chSneak('#e9b949'), { streak: 3 });
+
+chAdd('hat', 'bow-pink', 'Pink bow', 60, chBow('#f06aa8'));
+chAdd('hat', 'bow-blue', 'Blue bow', 60, chBow('#4aa3e8'));
+chAdd('hat', 'headband', 'Yellow headband', 70, '<path d="M60 72Q100 26 140 72L134 74Q100 38 66 74Z" fill="#f7c843"/>');
+chAdd('hat', 'cap', 'Blue cap', 90, chCap('#2f7fd1'));
+chAdd('hat', 'beanie-red', 'Red beanie', 100, chBeanie('#e2483d', '#fff'));
+chAdd('hat', 'beanie-snow', 'Snowy beanie', 100, chBeanie('#f1f3f7', '#25b6c9'));
+chAdd('hat', 'sun', 'Sun hat', 100, '<ellipse cx="100" cy="56" rx="64" ry="11" fill="#f0d9a0"/><path d="M66 56q0-30 34-30t34 30z" fill="#f0d9a0"/><path d="M66 50q34-10 68 0v6q-34-10-68 0z" fill="#e2483d"/>');
+chAdd('hat', 'cricket', 'Cricket cap', 110, chCap('#1f6b3f'));
+chAdd('hat', 'helmet', 'Ski helmet', 160, '<path d="M56 80q-4-52 44-52t44 52q-6-10-12-12q-32-12-64 0q-6 2-12 12z" fill="#e2483d"/><path d="M96 28h8v29h-8z" fill="#fff" opacity=".85"/>');
+chAdd('hat', 'crown', 'Crown', 400, '<path d="M72 44l4-26 12 14 12-20 12 20 12-14 4 26z" fill="#f2c230"/><rect x="72" y="40" width="56" height="8" rx="3" fill="#e0a91a"/><circle cx="88" cy="44" r="3" fill="#e2483d"/><circle cx="100" cy="44" r="3" fill="#4aa3e8"/><circle cx="112" cy="44" r="3" fill="#58c9a3"/>', { streak: 10 });
+
+chAdd('face', 'glasses', 'Round glasses', 70, '<g fill="#fff" fill-opacity=".25" stroke="#3a3a4a" stroke-width="3"><circle cx="86" cy="83" r="11"/><circle cx="114" cy="83" r="11"/></g><path d="M97 83h6" stroke="#3a3a4a" stroke-width="3"/>');
+chAdd('face', 'sunnies', 'Sunnies', 90, '<path d="M72 80l-12-2M128 80l12-2M98 81h4" stroke="#22232e" stroke-width="3"/><rect x="72" y="74" width="26" height="18" rx="8" fill="#22232e"/><rect x="102" y="74" width="26" height="18" rx="8" fill="#22232e"/>');
+chAdd('face', 'hearts', 'Heart sunnies', 120, `<path d="M96 80h8" stroke="#c2356f" stroke-width="3"/><path d="${chHeart}" fill="#f0457b"/><path d="${chHeart}" fill="#f0457b" transform="translate(28)"/>`);
+chAdd('face', 'goggles', 'Ski goggles', 130, '<rect x="58" y="77" width="84" height="8" fill="#2b2b36"/><rect x="68" y="69" width="64" height="26" rx="12" fill="#ff9d3c"/><rect x="73" y="73" width="54" height="18" rx="9" fill="#ffd27a" opacity=".6"/>');
+
+chAdd('dye', 'pink', 'Pink hair', 120, '', { col: '#f06aa8' });
+chAdd('dye', 'blue', 'Blue hair', 120, '', { col: '#4aa3e8' });
+chAdd('dye', 'purple', 'Purple hair', 120, '', { col: '#8a5cd6' });
+chAdd('dye', 'mint', 'Mint hair', 120, '', { col: '#35c4a8' });
+
+chAdd('hold', 'book', 'A good book', 60, '<rect x="124" y="168" width="30" height="38" rx="3" fill="#2f7fd1"/><rect x="128" y="172" width="3" height="30" fill="#fff" opacity=".7"/><path d="M136 181h12M136 188h12" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>');
+chAdd('hold', 'balloon', 'Balloon', 70, '<path d="M138 186q10-36 26-72" fill="none" stroke="#7d828c" stroke-width="1.5"/><ellipse cx="166" cy="92" rx="17" ry="21" fill="#f2545b"/><path d="M162 113h8l-4-5z" fill="#f2545b"/><ellipse cx="160" cy="84" rx="4" ry="6" fill="#fff" opacity=".5"/>');
+chAdd('hold', 'icecream', 'Ice cream', 80, '<path d="M129 172l9 28 9-28z" fill="#e0a860"/><circle cx="138" cy="166" r="11" fill="#f7a8c4"/><circle cx="138" cy="152" r="9" fill="#fff3d6"/>');
+chAdd('hold', 'bat', 'Cricket bat', 130, '<g transform="rotate(-18 138 186)"><rect x="134" y="150" width="8" height="40" rx="3" fill="#3b3b46"/><path d="M129 186h18v58a9 9 0 0 1-18 0z" fill="#e6c48f"/><path d="M138 192v50" stroke="#cfa868" stroke-width="2"/></g>');
+chAdd('hold', 'skis', 'Skis', 160, '<rect x="140" y="64" width="9" height="200" rx="4.5" fill="#e0457b"/><rect x="152" y="64" width="9" height="200" rx="4.5" fill="#e0457b"/><rect x="139" y="176" width="11" height="10" rx="2" fill="#2b2b36"/><rect x="151" y="176" width="11" height="10" rx="2" fill="#2b2b36"/>');
+chAdd('hold', 'wand', 'Star wand', 180, '<path d="M138 190L158 142" stroke="#8a5cd6" stroke-width="4" stroke-linecap="round"/>' + chStar(160, 136, 13, '#f7d94c'), { streak: 3 });
+chAdd('hold', 'trophy', 'Trophy', 300, '<path d="M124 150h28v12a14 14 0 0 1-28 0z" fill="#f2c230"/><path d="M124 154h-6a6 6 0 0 0 6 10M152 154h6a6 6 0 0 1-6 10" fill="none" stroke="#f2c230" stroke-width="3"/><rect x="135" y="174" width="6" height="10" fill="#e0a91a"/><rect x="128" y="183" width="20" height="6" rx="2" fill="#e0a91a"/>', { streak: 7 });
+
+chAdd('pet', 'hamster', 'Hamster', 120, chPet('🐹'));
+chAdd('pet', 'puppy', 'Puppy', 160, chPet('🐶'));
+chAdd('pet', 'kitten', 'Kitten', 160, chPet('🐱'));
+chAdd('pet', 'bunny', 'Bunny', 180, chPet('🐰'));
+chAdd('pet', 'penguin', 'Penguin', 220, chPet('🐧'));
+chAdd('pet', 'fox', 'Fox', 260, chPet('🦊'));
+chAdd('pet', 'unicorn', 'Unicorn', 400, chPet('🦄'), { streak: 5 });
+chAdd('pet', 'dragon', 'Dragon', 500, chPet('🐉'), { streak: 7 });
+
+chAdd('place', 'room', 'Her room', 0, '<rect width="200" height="280" fill="#fdf1dc"/><rect x="14" y="26" width="46" height="46" rx="5" fill="#cfe9fb"/><path d="M37 26v46M14 49h46" stroke="#fff" stroke-width="3"/><rect y="238" width="200" height="42" fill="#ead3ae"/><ellipse cx="100" cy="264" rx="74" ry="11" fill="#f3a6b8" opacity=".55"/>');
+chAdd('place', 'beach', 'The beach', 150, '<rect width="200" height="280" fill="#bfe6ff"/><circle cx="162" cy="44" r="20" fill="#ffd34d"/><rect y="150" width="200" height="70" fill="#4bb5d8"/><path d="M0 166q25-8 50 0t50 0t50 0t50 0" fill="none" stroke="#fff" stroke-width="2.5" opacity=".7"/><rect y="214" width="200" height="66" fill="#f4e0a8"/>');
+chAdd('place', 'oval', 'Cricket oval', 150, '<rect width="200" height="280" fill="#bfe3ff"/><ellipse cx="46" cy="44" rx="22" ry="9" fill="#fff"/><ellipse cx="150" cy="70" rx="26" ry="10" fill="#fff"/><rect y="170" width="200" height="16" fill="#8794a8"/><rect y="186" width="200" height="94" fill="#5fae5a"/><ellipse cx="100" cy="258" rx="92" ry="20" fill="#6dbd66"/><g fill="#f3e6c8"><rect x="168" y="204" width="3" height="34"/><rect x="175" y="204" width="3" height="34"/><rect x="182" y="204" width="3" height="34"/><rect x="167" y="202" width="19" height="3"/></g>');
+chAdd('place', 'snow', 'Ski field', 180, '<rect width="200" height="280" fill="#d6ecfb"/><path d="M0 210L46 104l30 52 38-86 86 140z" fill="#9db7cf"/><path d="M46 104L32 136l12-8 10 10 8-6zM114 70L98 106l12-10 12 14 12-8z" fill="#fff"/><rect y="206" width="200" height="74" fill="#fff"/><path d="M0 224q50-14 100 0t100 0v56h-200z" fill="#eaf3fb"/><g fill="#fff"><circle cx="24" cy="40" r="2.5"/><circle cx="170" cy="30" r="2.5"/><circle cx="160" cy="98" r="2"/><circle cx="18" cy="124" r="2"/><circle cx="184" cy="150" r="2.5"/></g>');
+chAdd('place', 'lake', 'Lake at sunset', 200, '<rect width="200" height="280" fill="#ffd08a"/><rect width="200" height="110" fill="#f79a5c"/><rect width="200" height="70" fill="#d9617c"/><rect width="200" height="34" fill="#7d4f9c"/><circle cx="100" cy="152" r="22" fill="#fff0bf"/><path d="M0 170l40-52 30 30 40-60 50 56 40-30v56z" fill="#3b3f6b"/><rect y="168" width="200" height="64" fill="#6f7fc0"/><rect x="86" y="176" width="28" height="4" rx="2" fill="#fff0bf" opacity=".8"/><rect x="91" y="188" width="18" height="3" rx="1.5" fill="#fff0bf" opacity=".6"/><rect y="230" width="200" height="50" fill="#4f6b45"/>');
+chAdd('place', 'rainbow', 'Rainbow hill', 220, '<rect width="200" height="280" fill="#d9f0ff"/><g fill="none" stroke-width="9"><circle cx="100" cy="236" r="118" stroke="#ef5b5b"/><circle cx="100" cy="236" r="109" stroke="#f6a13c"/><circle cx="100" cy="236" r="100" stroke="#f7d94c"/><circle cx="100" cy="236" r="91" stroke="#5bc470"/><circle cx="100" cy="236" r="82" stroke="#4aa3e8"/><circle cx="100" cy="236" r="73" stroke="#8a6bd8"/></g><path d="M0 236q100-40 200 0v44h-200z" fill="#7ccf73"/>');
+chAdd('place', 'space', 'Outer space', 280, '<rect width="200" height="280" fill="#1b1740"/><g fill="#fff"><circle cx="22" cy="30" r="1.8"/><circle cx="60" cy="58" r="1.4"/><circle cx="96" cy="20" r="1.8"/><circle cx="30" cy="120" r="1.4"/><circle cx="178" cy="118" r="1.8"/><circle cx="120" cy="150" r="1.2"/><circle cx="16" cy="190" r="1.6"/><circle cx="186" cy="200" r="1.4"/></g><circle cx="158" cy="56" r="22" fill="#f2a65a"/><ellipse cx="158" cy="56" rx="36" ry="8" fill="none" stroke="#f7d9a8" stroke-width="3"/><ellipse cx="100" cy="292" rx="170" ry="56" fill="#8d8aa8"/><circle cx="40" cy="266" r="8" fill="#7a7796"/><circle cx="164" cy="270" r="6" fill="#7a7796"/>');
+
+const CH_BY = {};
+CH_ITEMS.forEach((it) => { CH_BY[it.id] = it; });
+
+/* ---- what she has, what she is wearing ---- */
+const chGet = (st = S) => { const c = (st && st.char) || {}; return Object.assign({ skin: 1, hair: 'long', hairCol: 'brown', name: '' }, c, { wear: Object.assign({}, c.wear || {}) }); };
+const chSpent = (st = S) => ((st && st.buys) || []).reduce((a, b) => a + (b.cost || 0), 0);
+const chWallet = (st = S) => Math.max(0, xpTotal(st) - chSpent(st));
+const chOwns = (id, st = S) => { const it = CH_BY[id]; return !!it && (!it.price || ((st && st.buys) || []).some((b) => b.item === id)); };
+function chWearing(c, slot, st = S) {
+  const v = c.wear[slot];
+  if (v && chOwns(v, st) && CH_BY[v].slot === slot) return v;
+  if (v === '' && !CH_MUST.includes(slot)) return '';
+  return CH_START[slot] || '';
+}
+// the streak sale: keeping up to date makes her XP go further. [streak days, percent off], biggest first
+const CH_SALE = [[7, 20], [3, 10]];
+const chSaleNow = (streakNow) => { const s = CH_SALE.find(([d]) => streakNow >= d); return s ? s[1] : 0; };
+const chPrice = (it, streakNow) => { const off = chSaleNow(streakNow); return off && it.price ? Math.max(5, Math.round((it.price * (100 - off)) / 500) * 5) : it.price; };
+const chCanBuy = (it, wallet, streakNow) => !!it.price && wallet >= chPrice(it, streakNow) && !(it.streak && streakNow < it.streak);
+
+function charSVG(c, o = {}) {
+  const st = o.st || S, t = o.try || {};
+  const worn = (slot) => CH_BY[slot in t ? t[slot] : chWearing(c, slot, st)] || null;
+  const g = (it, k = 'svg') => (it && it[k]) || '';
+  const dye = worn('dye'), hair = CH_HAIRS[c.hair] || CH_HAIRS.long;
+  const top = worn('top') || CH_BY[CH_START.top], bottom = worn('bottom') || CH_BY[CH_START.bottom];
+  const body = [g(worn('place')), '<ellipse cx="100" cy="266" rx="52" ry="6" fill="#000" opacity=".12"/>', g(worn('pet')), hair.back, CH_LEGS, g(worn('shoes')),
+    top.dress ? '' : g(bottom), CH_NECK, g(top), CH_ARMS, g(top, 'over'), CH_HEAD, CH_FACE, hair.front, g(worn('face')), g(worn('hat')), g(worn('hold'))].join('')
+    .replace(/\{skin\}/g, CH_SKIN[c.skin] || CH_SKIN[1]).replace(/\{hair\}/g, (dye && dye.col) || CH_HAIRCOL[c.hairCol] || CH_HAIRCOL.brown).replace(/\{tie\}/g, '#f06aa8');
+  return `<svg class="ch-svg" viewBox="${CH_ZOOM[o.zoom] || '0 0 200 280'}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(o.label || c.name || 'My character')}">${body}</svg>`;
+}
+// other files call these three; a fault in here must never break a lesson, Today or Me
+function charSafe(fn) { try { return fn(); } catch (e) { console.error(e); return ''; } }
+
+/* ---- the cards on Today, Me and the Done screen ---- */
+function charCard() {
+  return charSafe(() => {
+    const c = chGet(), wallet = chWallet(), now = streakInfo().now;
+    const fresh = !(S.char && S.char.setAt) && !(S.buys || []).length;
+    const can = CH_ITEMS.filter((it) => !chOwns(it.id) && chCanBuy(it, wallet, now)).length;
+    const line = fresh ? 'She is yours to name and dress. Spend the XP you earn on clothes, pets and places for her.'
+      : `<b>${wallet} XP</b> to spend. ${can ? `You can afford ${plural(can, 'thing')} in the shop right now.` : 'Your next lesson gets you closer to something new.'}`;
+    return `<div class="card ch-card"><a class="ch-mini" href="#/character" aria-label="Open my character">${charSVG(c)}</a>
+      <div class="grow"><h2>${fresh ? 'Meet your character' : esc(c.name || 'My character')}</h2><p class="small">${line}</p>
+      <div class="step-nav" style="margin-top:10px"><a class="btn small soft" href="#/character">${fresh ? 'Meet her' : 'Dress her and shop'}</a></div></div></div>`;
+  });
+}
+function charDoneCard(earned) {
+  return charSafe(() => {
+    const c = chGet(), wallet = chWallet(), now = streakInfo().now, before = wallet - (earned || 0);
+    const fresh = CH_ITEMS.filter((it) => !chOwns(it.id) && chCanBuy(it, wallet, now) && chPrice(it, now) > before).sort((a, b) => b.price - a.price).slice(0, 3);
+    return `<div class="card ch-card"><a class="ch-mini" href="#/character" aria-label="Open my character">${charSVG(c)}</a>
+      <div class="grow"><p><b>${wallet} XP</b> to spend${c.name ? ` on ${esc(c.name)}` : ''}.</p>
+      ${fresh.length ? `<p class="small" style="margin-top:4px">That session means you can now afford: <b>${fresh.map((it) => esc(it.name)).join(', ')}</b>.</p>` : ''}
+      <div class="step-nav" style="margin-top:10px"><a class="btn small soft" href="#/character">Visit the shop</a></div></div></div>`;
+  });
+}
+// the parent view: what she has bought, so Dad can see where the XP went
+function charParentCard(st) {
+  return charSafe(() => {
+    const buys = (st.buys || []).slice().sort((a, b) => (b.t || 0) - (a.t || 0));
+    const c = chGet(st);
+    return `<div class="card ch-card"><span class="ch-mini">${charSVG(c, { st })}</span><div class="grow"><h2>Her character${c.name ? `: ${esc(c.name)}` : ''}</h2>
+      <p class="small">${chWallet(st)} XP to spend. ${buys.length ? `${plural(buys.length, 'thing')} bought for ${chSpent(st)} XP in all.` : 'Nothing bought yet.'} Spending never changes her level, her daily goal, your rewards or the lock.</p>
+      ${buys.length ? `<p class="tiny muted" style="margin-top:4px">Latest: ${buys.slice(0, 6).map((b) => `${esc((CH_BY[b.item] || {}).name || b.item)} (${fmtDM(b.date)})`).join(', ')}.</p>` : ''}</div></div>`;
+  });
+}
+
+/* ---- the character page: her, her look, and the shop ---- */
+const CH_UI = { slot: 'top', arm: '', armT: null };
+function renderCharacter() {
+  const c = chGet(), wallet = chWallet(), info = streakInfo(), spent = chSpent();
+  const chips = [['look', 'Her look']].concat(CH_SLOTS).map(([k, n]) => `<button type="button" class="ch-chip${CH_UI.slot === k ? ' on' : ''}" data-action="ch-slot" data-slot="${k}" aria-pressed="${CH_UI.slot === k}">${n}</button>`).join('');
+  let body;
+  if (CH_UI.slot === 'look') {
+    body = `<div class="ch-look"><h3>Her name</h3><div class="ch-name"><input id="ch-name" type="text" maxlength="16" value="${esc(c.name)}" placeholder="Give her a name" autocomplete="off"><button type="button" class="btn small soft" data-action="ch-name">Save</button></div>
+      <h3>Skin</h3><div class="row">${CH_SKIN.map((col, i) => `<button type="button" class="ch-sw${c.skin === i ? ' on' : ''}" style="background:${col}" data-action="ch-look" data-k="skin" data-v="${i}" aria-label="Skin tone ${i + 1}"></button>`).join('')}</div>
+      <h3>Hair</h3><div class="ch-grid">${Object.entries(CH_HAIRS).map(([k, h]) => `<button type="button" class="ch-item${c.hair === k ? ' on' : ''}" data-action="ch-look" data-k="hair" data-v="${k}"><span class="ch-prev">${charSVG(Object.assign({}, c, { hair: k }), { zoom: 'hair', try: { hat: '' }, label: h.name })}</span><b>${h.name}</b></button>`).join('')}</div>
+      <h3>Hair colour</h3><div class="row">${Object.entries(CH_HAIRCOL).map(([k, col]) => `<button type="button" class="ch-sw${c.hairCol === k ? ' on' : ''}" style="background:${col}" data-action="ch-look" data-k="hairCol" data-v="${k}" aria-label="${CH_HAIRCOL_NAMES[k]} hair"></button>`).join('')}</div>
+      <p class="tiny muted" style="margin-top:10px">Everything on this page is free. Brighter hair colours are in the shop under Hair colour.</p></div>`;
+  } else {
+    const on = chWearing(c, CH_UI.slot);
+    const items = CH_ITEMS.filter((it) => it.slot === CH_UI.slot).sort((a, b) => (chOwns(b.id) - chOwns(a.id)) || (a.price - b.price));
+    body = `<div class="ch-grid">${items.map((it) => {
+      const owned = chOwns(it.id), isOn = on === it.id, locked = !owned && it.streak && info.now < it.streak, price = chPrice(it, info.now), short = !owned && wallet < price;
+      const tag = price < it.price ? `<s>${it.price}</s> ${price} XP` : `${it.price} XP`; // the streak sale shows the old price struck through
+      const foot = isOn ? `<span class="ch-tag on">${CH_ON_WORD[it.slot] || 'Wearing'}</span>` : owned ? '<span class="ch-tag">Yours</span>'
+        : CH_UI.arm === it.id ? '<span class="ch-tag buy">Tap again to buy</span>'
+        : locked ? `<span class="ch-tag lock">${it.streak}-day streak</span><span class="ch-price short">${it.price} XP</span>`
+        : `<span class="ch-price${short ? ' short' : ''}">${tag}</span>`;
+      return `<button type="button" class="ch-item${isOn ? ' on' : ''}${locked ? ' locked' : ''}" data-action="ch-item" data-id="${it.id}"><span class="ch-prev">${charSVG(c, { try: { [it.slot]: it.id }, zoom: it.slot, label: it.name })}</span><b>${esc(it.name)}</b>${foot}</button>`;
+    }).join('')}</div>
+    <p class="tiny muted" style="margin-top:10px">Tap something that is yours to put it on${CH_MUST.includes(CH_UI.slot) ? '' : ', and tap it again to take it off'}. Tap something with a price to buy it, then tap again to say yes.</p>`;
+  }
+  app().innerHTML = `${hello(esc(c.name || 'My character'), 'Spend the XP you earn on clothes, pets and places.')}
+    <div class="ch-page"><div class="card ch-side"><div class="ch-stage">${charSVG(c)}</div>
+      <div class="ch-info"><div class="ch-wallet">${wallet} XP</div><p class="small"><b>to spend.</b> You have earned ${xpTotal()} XP in all${spent ? ` and spent ${spent}` : ''}.</p>
+        <p class="small muted" style="margin-top:6px">Spending never lowers your level or your rewards from Dad.</p>
+        <p class="small" style="margin-top:10px">${flame(info.now)} <b>${info.now}-day streak.</b> ${chSaleLine(info.now)} ${chStreakLine(info.now)}</p></div></div>
+    <div class="ch-main"><div class="ch-chips" role="group" aria-label="Sections">${chips}</div>
+      <div class="card">${body}</div>
+      <div class="step-nav"><a class="btn ghost" href="#/today">Back to Today</a></div></div></div>`;
+}
+function chSaleLine(now) {
+  const off = chSaleNow(now), next = CH_SALE.slice().reverse().find(([d]) => d > now);
+  return `${off ? `<b>Streak sale: ${off}% off everything in the shop.</b> ` : ''}${next ? `A ${next[0]}-day streak takes ${next[1]}% off everything.` : ''}`;
+}
+function chStreakLine(now) {
+  const specials = CH_ITEMS.filter((it) => it.streak && !chOwns(it.id)).sort((a, b) => a.streak - b.streak);
+  if (!specials.length) return 'You own every streak special.';
+  const open = specials.filter((it) => it.streak <= now), next = specials.find((it) => it.streak > now);
+  return `${open.length ? `Your streak has opened ${plural(open.length, 'streak special')}: ${open.map((it) => esc(it.name)).join(', ')}. ` : ''}${next ? `A ${next.streak}-day streak opens the ${esc(next.name)}.` : ''}`;
+}
+function chSet(patch) { S.char = Object.assign(chGet(), patch, { setAt: Date.now() }); save(); }
+function charAction(a, el) {
+  if (a === 'ch-slot') { CH_UI.slot = el.dataset.slot; CH_UI.arm = ''; return renderCharacter(); }
+  if (a === 'ch-look') {
+    const k = el.dataset.k; if (!['skin', 'hair', 'hairCol'].includes(k)) return;
+    chSet({ [k]: k === 'skin' ? Number(el.dataset.v) : el.dataset.v }); return renderCharacter();
+  }
+  if (a === 'ch-name') {
+    const v = ((document.getElementById('ch-name') || {}).value || '').trim().slice(0, 16);
+    chSet({ name: v }); renderCharacter(); return toast(v ? `Say hello to ${v}.` : 'Name cleared.');
+  }
+  if (a === 'ch-item') return chTap(el.dataset.id);
+}
+function chTap(id) {
+  const it = CH_BY[id]; if (!it) return;
+  const c = chGet();
+  if (chOwns(id)) {
+    const wear = Object.assign({}, c.wear);
+    if (chWearing(c, it.slot) === id) {
+      if (CH_MUST.includes(it.slot)) return toast('Pick a different one to swap it.');
+      wear[it.slot] = '';
+    } else wear[it.slot] = id;
+    chSet({ wear }); return renderCharacter();
+  }
+  const now = streakInfo().now, wallet = chWallet(), price = chPrice(it, now);
+  if (it.streak && now < it.streak) return toast(`The ${it.name} is a streak special. It opens at a ${it.streak}-day streak, and you are on ${now}.`);
+  if (wallet < price) return toast(`${price - wallet} more XP and the ${it.name} is yours. A lesson earns about 150.`);
+  if (CH_UI.arm !== id) { // first tap arms it, the second buys (never a browser pop-up)
+    CH_UI.arm = id; clearTimeout(CH_UI.armT);
+    CH_UI.armT = setTimeout(() => { if (CH_UI.arm === id) { CH_UI.arm = ''; if (currentPage() === 'character') renderCharacter(); } }, 6000);
+    return renderCharacter();
+  }
+  CH_UI.arm = ''; clearTimeout(CH_UI.armT);
+  S.buys = (S.buys || []).filter((b) => b.item !== id).concat([{ id: 'buy-' + id, item: id, cost: price, t: Date.now(), date: today() }]);
+  S.char = Object.assign(c, { wear: Object.assign({}, c.wear, { [it.slot]: id }), setAt: Date.now() });
+  save(); renderCharacter(); confetti(); toast(`The ${it.name} is yours.`);
+}
+
 /* ---------------- routing ---------------- */
 let lastDay = '', lastRender = 0;
 const currentPage = () => (location.hash || '#/today').replace(/^#\/?/, '').split('/')[0];
@@ -3527,6 +3847,9 @@ function route() {
     case 'games': setTab('games'); return renderGames();
     case 'plan': setTab('plan'); return renderPlan();
     case 'me': setTab('me'); return renderMe();
+    case 'character': // her character and its shop (45-character.js)
+      if (!S.profile.theme) { location.hash = '#/today'; return; }
+      setTab('me'); return renderCharacter();
     default: setTab('today'); return renderToday();
   }
 }
@@ -3756,6 +4079,7 @@ document.addEventListener('click', guard((ev) => {
   const a = el.dataset.action;
   if (a.startsWith('lab-') && a !== 'lab-open') return labAction(a, el);
   if (a.startsWith('arc-')) return arcadeAction(a, el);
+  if (a.startsWith('ch-')) { lastRender = Date.now(); return charAction(a, el); }
   const fn = ACTIONS[a];
   if (fn) { lastRender = Date.now(); return fn(el, ev); }
 }));
