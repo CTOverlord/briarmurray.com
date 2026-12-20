@@ -3,7 +3,7 @@
    Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
 'use strict';
 
-const VERSION = '27c7bf47c7';
+const VERSION = '353c9f7e76';
 const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
   parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later', gate: 'briar-learn-gate',
   rewards: 'briar-learn-rewards' };
@@ -3507,9 +3507,14 @@ function buildSummary(st) {
      (once bought it is hers for good). That is one way keeping up to date pays. The other is the streak sale
      (CH_SALE): a streak of 3 days takes 10% off every price in the shop, and 7 days takes 20% off. A purchase
      records the price she actually paid, so the sale never needs undoing.
+   - `since: 'YYYY-MM-DD'` = the day it was added. For two weeks from then it carries a New tag in the shop and is
+     named on her Today card, so a fresh drop gets noticed. Everything added after the first 72 has one.
    - every drawing is plain SVG in a 200 x 280 box with no ids, gradients or scripts; {skin}, {hair} and {tie} are
      swapped for her colours. Check a new item on all five hair styles before it ships.
-   - nothing in this file may throw into a lesson: every entry point used by other files is wrapped (charSafe). */
+   - nothing in this file may throw into a lesson: every entry point used by other files is wrapped (charSafe).
+   - the weekly agent may ONLY add chAdd lines, one item to a line. Every other line of this file, and every chAdd
+     line that has shipped, is pinned by projects/learning-rewards/tools/check_rewards.js, which must pass before
+     anything is published. A change to the code itself is made in a session with Dad, who then re-pins it. */
 
 const CH_SKIN = ['#f9dcc4', '#f0c8a0', '#dba878', '#b97c50', '#8a5a3c'];
 const CH_HAIRCOL = { brown: '#6b4226', blonde: '#e3b95c', black: '#2b2320', red: '#b5482a', chestnut: '#8a4b2a', sandy: '#c99a5b' };
@@ -3673,6 +3678,11 @@ const CH_SALE = [[7, 20], [3, 10]];
 const chSaleNow = (streakNow) => { const s = CH_SALE.find(([d]) => streakNow >= d); return s ? s[1] : 0; };
 const chPrice = (it, streakNow) => { const off = chSaleNow(streakNow); return off && it.price ? Math.max(5, Math.round((it.price * (100 - off)) / 500) * 5) : it.price; };
 const chCanBuy = (it, wallet, streakNow) => !!it.price && wallet >= chPrice(it, streakNow) && !(it.streak && streakNow < it.streak);
+// things added in the last two weeks carry a New tag (a day early is fine: the agent works on New Zealand time)
+const CH_NEW_DAYS = 14;
+const chIsNew = (it) => { if (!it.since) return false; const d = Math.round((Date.parse(today()) - Date.parse(it.since)) / 864e5); return d >= -1 && d < CH_NEW_DAYS; };
+const chNewOnes = (st = S) => CH_ITEMS.filter((it) => chIsNew(it) && !chOwns(it.id, st));
+const chNames = (list, max = 3) => { const n = list.slice(0, max).map((it) => `<b>${esc(it.name)}</b>`), more = list.length - n.length; return more > 0 ? `${n.join(', ')} and ${more} more` : n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}` : n.join(''); };
 
 function charSVG(c, o = {}) {
   const st = o.st || S, t = o.try || {};
@@ -3696,8 +3706,10 @@ function charCard() {
     const can = CH_ITEMS.filter((it) => !chOwns(it.id) && chCanBuy(it, wallet, now)).length;
     const line = fresh ? 'She is yours to name and dress. Spend the XP you earn on clothes, pets and places for her.'
       : `<b>${wallet} XP</b> to spend. ${can ? `You can afford ${plural(can, 'thing')} in the shop right now.` : 'Your next lesson gets you closer to something new.'}`;
+    const newOnes = chNewOnes();
+    const newLine = newOnes.length ? `<p class="small ch-newline"><span class="ch-new">New</span> ${chNames(newOnes)} ${newOnes.length === 1 ? 'has' : 'have'} just arrived in the shop.</p>` : '';
     return `<div class="card ch-card"><a class="ch-mini" href="#/character" aria-label="Open my character">${charSVG(c)}</a>
-      <div class="grow"><h2>${fresh ? 'Meet your character' : esc(c.name || 'My character')}</h2><p class="small">${line}</p>
+      <div class="grow"><h2>${fresh ? 'Meet your character' : esc(c.name || 'My character')}</h2><p class="small">${line}</p>${newLine}
       <div class="step-nav" style="margin-top:10px"><a class="btn small soft" href="#/character">${fresh ? 'Meet her' : 'Dress her and shop'}</a></div></div></div>`;
   });
 }
@@ -3726,7 +3738,8 @@ function charParentCard(st) {
 const CH_UI = { slot: 'top', arm: '', armT: null };
 function renderCharacter() {
   const c = chGet(), wallet = chWallet(), info = streakInfo(), spent = chSpent();
-  const chips = [['look', 'Her look']].concat(CH_SLOTS).map(([k, n]) => `<button type="button" class="ch-chip${CH_UI.slot === k ? ' on' : ''}" data-action="ch-slot" data-slot="${k}" aria-pressed="${CH_UI.slot === k}">${n}</button>`).join('');
+  const newIn = {}; chNewOnes().forEach((it) => { newIn[it.slot] = true; });
+  const chips = [['look', 'Her look']].concat(CH_SLOTS).map(([k, n]) => `<button type="button" class="ch-chip${CH_UI.slot === k ? ' on' : ''}" data-action="ch-slot" data-slot="${k}" aria-pressed="${CH_UI.slot === k}">${n}${newIn[k] ? '<i class="ch-dot" title="Something new"></i>' : ''}</button>`).join('');
   let body;
   if (CH_UI.slot === 'look') {
     body = `<div class="ch-look"><h3>Her name</h3><div class="ch-name"><input id="ch-name" type="text" maxlength="16" value="${esc(c.name)}" placeholder="Give her a name" autocomplete="off"><button type="button" class="btn small soft" data-action="ch-name">Save</button></div>
@@ -3744,7 +3757,7 @@ function renderCharacter() {
         : CH_UI.arm === it.id ? '<span class="ch-tag buy">Tap again to buy</span>'
         : locked ? `<span class="ch-tag lock">${it.streak}-day streak</span><span class="ch-price short">${it.price} XP</span>`
         : `<span class="ch-price${short ? ' short' : ''}">${tag}</span>`;
-      return `<button type="button" class="ch-item${isOn ? ' on' : ''}${locked ? ' locked' : ''}" data-action="ch-item" data-id="${it.id}"><span class="ch-prev">${charSVG(c, { try: { [it.slot]: it.id }, zoom: it.slot, label: it.name })}</span><b>${esc(it.name)}</b>${foot}</button>`;
+      return `<button type="button" class="ch-item${isOn ? ' on' : ''}${locked ? ' locked' : ''}" data-action="ch-item" data-id="${it.id}">${!owned && chIsNew(it) ? '<span class="ch-new corner">New</span>' : ''}<span class="ch-prev">${charSVG(c, { try: { [it.slot]: it.id }, zoom: it.slot, label: it.name })}</span><b>${esc(it.name)}</b>${foot}</button>`;
     }).join('')}</div>
     <p class="tiny muted" style="margin-top:10px">Tap something that is yours to put it on${CH_MUST.includes(CH_UI.slot) ? '' : ', and tap it again to take it off'}. Tap something with a price to buy it, then tap again to say yes.</p>`;
   }
