@@ -3,7 +3,7 @@
    Google Sheet whenever the laptop is online. tools/build.py joins app/js/*.js in name order into app.js. */
 'use strict';
 
-const VERSION = 'f92568ff83';
+const VERSION = 'd3cbcb4684';
 const LS = { state: 'briar-learn-v1', key: 'briar-learn-key', parent: 'briar-learn-parent', sync: 'briar-learn-sync',
   parentCache: 'briar-learn-parent-cache', run: 'briar-learn-run', installLater: 'briar-learn-install-later', gate: 'briar-learn-gate',
   rewards: 'briar-learn-rewards' };
@@ -3536,41 +3536,103 @@ function chStar(cx, cy, r, fill) {
   return `<path d="${p}Z" fill="${fill}"/>`;
 }
 
-/* ---- her body (drawn in this order: place, pet, hair behind, legs, shoes, bottom, neck, top, arms, sleeves, head, face, hair in front, glasses, hat, hand) ---- */
-const CH_LEGS = '<rect x="82" y="184" width="15" height="72" rx="7" fill="{skin}"/><rect x="103" y="184" width="15" height="72" rx="7" fill="{skin}"/><ellipse cx="87" cy="258" rx="11" ry="6" fill="{skin}"/><ellipse cx="113" cy="258" rx="11" ry="6" fill="{skin}"/>';
-const CH_NECK = '<rect x="92" y="108" width="16" height="20" fill="{skin}"/>';
-const CH_ARMS = '<rect x="54" y="128" width="16" height="62" rx="8" fill="{skin}"/><rect x="130" y="128" width="16" height="62" rx="8" fill="{skin}"/>';
-const CH_HEAD = '<circle cx="60" cy="84" r="6.5" fill="{skin}"/><circle cx="140" cy="84" r="6.5" fill="{skin}"/><circle cx="100" cy="78" r="40" fill="{skin}"/>';
-const CH_FACE = '<ellipse cx="86" cy="83" rx="5" ry="6.5" fill="#2b2320"/><ellipse cx="114" cy="83" rx="5" ry="6.5" fill="#2b2320"/><circle cx="87.8" cy="80.6" r="1.9" fill="#fff"/><circle cx="115.8" cy="80.6" r="1.9" fill="#fff"/>'
-  + '<path d="M91 99q9 8 18 0" fill="none" stroke="#b0503c" stroke-width="3" stroke-linecap="round"/><circle cx="73" cy="95" r="6.5" fill="#ff8fa3" opacity=".4"/><circle cx="127" cy="95" r="6.5" fill="#ff8fa3" opacity=".4"/>';
-const CH_FRINGE = '<path d="M58 84Q54 32 100 32Q146 32 142 84Q138 62 120 56Q104 68 82 58Q64 62 58 84Z" fill="{hair}"/>';
+/* ---- her body (drawn in this order: place, pet, hair behind, hood or collar behind her neck, legs, shoes, bottom, neck, top, arms, sleeves, head, face, hair in front, glasses, hat, hand) ---- */
+// Shade and light are see-through shapes laid over the colours, so they suit every skin tone, hair colour and garment.
+// The light comes from her top left: the right-hand side of each thing is a little darker.
+const chDark = (d, o = 0.1) => `<path d="${d}" fill="#000" opacity="${o}"/>`;
+const chWarm = (d, o = 0.14) => `<path d="${d}" fill="#7a2e12" opacity="${o}"/>`;
+const chLite = (d, o = 0.18) => `<path d="${d}" fill="#fff" opacity="${o}"/>`;
+const chLine = (d, w = 1.6, o = 0.14, col = '#000') => `<path d="${d}" fill="none" stroke="${col}" stroke-opacity="${o}" stroke-width="${w}" stroke-linecap="round"/>`;
+const chLum = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
+
+const CH_LEGS = '<path d="M81.5 184h16.5l-2.5 72h-12z" fill="{skin}"/><path d="M102 184h16.5l-2 72h-12z" fill="{skin}"/>'
+  + chWarm('M98 184l-2.5 72h-3.4l2.4-72zM102 184l2.5 72h3.4l-2.4-72z', 0.13)
+  + chLine('M85.6 224q3.9 2.4 7.8 0M106.6 224q3.9 2.4 7.8 0', 1.5, 0.3, '#7a2e12')
+  + '<ellipse cx="87" cy="258.5" rx="11" ry="5.6" fill="{skin}"/><ellipse cx="113" cy="258.5" rx="11" ry="5.6" fill="{skin}"/>';
+const CH_NECK = '<path d="M92.5 106h15v22h-15z" fill="{skin}"/>' + chWarm('M92.5 115h15v8q-7.5 4.5-15 0z', 0.2);
+const CH_ARMS = '<path d="M52.8 137a9.2 9.2 0 0 1 18.4 0l-2 44h-13.4z" fill="{skin}"/><path d="M128.8 137a9.2 9.2 0 0 1 18.4 0l-3 44h-13.4z" fill="{skin}"/>'
+  + chWarm('M71.2 137l-2 44h-3.6l1.6-44zM128.8 137l2 44h3.6l-1.6-44z', 0.12)
+  + '<ellipse cx="62.4" cy="186.5" rx="8" ry="8.6" fill="{skin}"/><ellipse cx="68.9" cy="183.6" rx="3" ry="4.7" fill="{skin}"/><ellipse cx="137.6" cy="186.5" rx="8" ry="8.6" fill="{skin}"/><ellipse cx="131.1" cy="183.6" rx="3" ry="4.7" fill="{skin}"/>'
+  + chLine('M59.5 192.4q2.9 1.7 5.8 0M134.7 192.4q2.9 1.7 5.8 0', 1.3, 0.26, '#7a2e12');
+const CH_HEAD = '<ellipse cx="60.4" cy="85" rx="6.6" ry="8" fill="{skin}"/><ellipse cx="139.6" cy="85" rx="6.6" ry="8" fill="{skin}"/>'
+  + chLine('M58.6 81.5q3.4 3.4 1.2 8M141.4 81.5q-3.4 3.4-1.2 8', 1.6, 0.3, '#7a2e12')
+  + '<path d="M60 78a40 40 0 0 1 80 0v5c0 21-18 36.5-40 36.5S60 104 60 83z" fill="{skin}"/>'
+  + chWarm('M140 78v5c0 21-18 36.5-40 36.5c19.5-4.5 32.5-19 34-41.5z', 0.1);
+const chEye = (x) => `<ellipse cx="${x}" cy="84" rx="5.8" ry="7.4" fill="#2a1f1c"/><ellipse cx="${x}" cy="86.9" rx="3.7" ry="3.9" fill="#6a4630"/><circle cx="${x + 2.1}" cy="80.9" r="2.3" fill="#fff"/><circle cx="${x - 2.2}" cy="87.7" r="1.05" fill="#fff" opacity=".85"/>`;
+const CH_FACE = `<g class="ch-eyes">${chEye(86)}${chEye(114)}<path d="M79.6 81.6q1-5.2 6.4-5.4q5.4.2 6.6 5M79.6 81.6l-3.2-1.9M120.4 81.6q-1-5.2-6.4-5.4q-5.4.2-6.6 5M120.4 81.6l3.2-1.9" fill="none" stroke="#2a1f1c" stroke-width="2.1" stroke-linecap="round"/></g>`
+  + '<path d="M78.6 70.4q6.4-4.4 13.2-1.8M121.4 70.4q-6.4-4.4-13.2-1.8" fill="none" stroke="{brow}" stroke-width="2.6" stroke-linecap="round"/>' + chLine('M78.6 70.4q6.4-4.4 13.2-1.8M121.4 70.4q-6.4-4.4-13.2-1.8', 2.6, 0.22)
+  + chLine('M98 92.6q2 2.1 4.2.2', 1.7, 0.45, '#7a2e12')
+  + '<path d="M91.5 99.4q8.5 8.6 17 0" fill="none" stroke="#b5443a" stroke-width="2.8" stroke-linecap="round"/>'
+  + '<ellipse cx="74.6" cy="95.6" rx="7.4" ry="4.8" fill="#ff6f8e" opacity=".3"/><ellipse cx="125.4" cy="95.6" rx="7.4" ry="4.8" fill="#ff6f8e" opacity=".3"/>';
+
+/* ---- her hair: what sits behind her, and what falls in front of her face ---- */
+const CH_FRINGE = chWarm('M66 71C70 64 75 62 80 61C99 68 117 66 127 55L131.5 58.5C120 71 100 73 81 65.5C76 66.5 71 70 68.5 75Z', 0.16) // the fringe's shadow on her forehead
+  + '<path d="M57 86C53 54 68 31 100 31C132 31 147 54 143 86C141 72 136 62 127 55C117 66 99 68 80 61C68 64 60 73 57 86Z" fill="{hair}"/>'
+  + chLine('M69 56q9-14 29-17.5', 5, 0.2, '#fff') + chLine('M120 40q-7 15-28 20M131.5 48q-1 4.5-4.5 8', 1.6, 0.14);
+const chLock = (d) => `<path d="${d}" fill="{hair}"/>`;
+const chPlait = (x) => [0, 1, 2, 3, 4].map((i) => `<ellipse cx="${x}" cy="${95 + i * 12}" rx="8.2" ry="7.8" fill="{hair}"/>`).join('')
+  + [0, 1, 2, 3].map((i) => chLine(`M${x - 6.6} ${101 + i * 12}q6.6 4.6 13.2 0`, 1.6, 0.2)).join('')
+  + chLine(`M${x - 4.4} 91q1.6-3 4.6-3.4M${x - 4.4} 115q1.6-3 4.6-3.4M${x - 4.4} 139q1.6-3 4.6-3.4`, 2.2, 0.2, '#fff')
+  + `<path d="M${x - 6.4} 156q6.4 15 12.8 0z" fill="{hair}"/><rect x="${x - 7.6}" y="150.6" width="15.2" height="6.4" rx="3.2" fill="{tie}"/>`;
 const CH_HAIRS = {
-  long: { name: 'Long', back: '<path d="M56 76Q50 152 66 170L134 170Q150 152 144 76Z" fill="{hair}"/>', front: CH_FRINGE },
-  bob: { name: 'Bob', back: '<path d="M56 76Q50 122 70 128L130 128Q150 122 144 76Z" fill="{hair}"/>', front: CH_FRINGE },
-  pony: { name: 'Ponytail', back: '<path d="M134 50q40 2 34 52q-3 24-20 34q8-34-4-56z" fill="{hair}"/>', front: CH_FRINGE + '<circle cx="140" cy="60" r="5" fill="{tie}"/>' },
-  plaits: { name: 'Plaits', back: '', front: CH_FRINGE + '<rect x="50" y="84" width="15" height="78" rx="7.5" fill="{hair}"/><rect x="135" y="84" width="15" height="78" rx="7.5" fill="{hair}"/><rect x="50" y="146" width="15" height="7" rx="3" fill="{tie}"/><rect x="135" y="146" width="15" height="7" rx="3" fill="{tie}"/>' },
-  buns: { name: 'Space buns', back: '<circle cx="66" cy="44" r="16" fill="{hair}"/><circle cx="134" cy="44" r="16" fill="{hair}"/>', front: CH_FRINGE },
+  long: { name: 'Long', back: chLock('M55 80C47 118 50 156 61 171C68 177 77 171 84 175C94 179 106 179 116 175C123 171 132 177 139 171C150 156 153 118 145 80Z') + chDark('M68 104h64v70q-32 8-64 0z', 0.2),
+    front: CH_FRINGE + chLock('M57 84C52 106 53 134 59.5 153C64 155 68.5 151 70.5 146C68 128 67 108 66.5 92C64 88 60 85 57 84Z') + chLock('M143 84C148 106 147 134 140.5 153C136 155 131.5 151 129.5 146C132 128 133 108 133.5 92C136 88 140 85 143 84Z')
+      + chLine('M60.5 96q-2 26 3 50M139.5 96q2 26-3 50', 1.5, 0.14) + chLine('M57.6 100q-1.6 18 1.4 34', 2.4, 0.16, '#fff') },
+  bob: { name: 'Bob', back: chLock('M55 80C48 106 53 124 66 131C82 136 118 136 134 131C147 124 152 106 145 80Z') + chDark('M70 104h60v29q-30 4-60 0z', 0.2),
+    front: CH_FRINGE + chLock('M57 84C52 98 53 114 61 125C66.5 124 69.5 118 69 110C67.5 102 66.5 94 66.5 90C64 87 60 85 57 84Z') + chLock('M143 84C148 98 147 114 139 125C133.5 124 130.5 118 131 110C132.5 102 133.5 94 133.5 90C136 87 140 85 143 84Z')
+      + chLine('M58 98q-.6 10 2.4 18', 2.4, 0.16, '#fff') },
+  pony: { name: 'Ponytail', back: chLock('M132 48C158 44 176 70 170 104C167 124 157 138 146 142C153 122 154 100 146 82C143 70 139 58 132 48Z') + chLine('M160 70q8 17 2 40', 4, 0.2, '#fff') + chLine('M152 78q6 24-1 48', 1.5, 0.14),
+    front: CH_FRINGE + '<circle cx="141" cy="60" r="5.4" fill="{tie}"/><circle cx="139.6" cy="58.4" r="1.7" fill="#fff" opacity=".4"/>' },
+  plaits: { name: 'Plaits', back: '', front: CH_FRINGE + chPlait(57.5) + chPlait(142.5) },
+  buns: { name: 'Space buns', back: '<circle cx="66" cy="44" r="16.5" fill="{hair}"/><circle cx="134" cy="44" r="16.5" fill="{hair}"/>' + chLine('M56 44q4-9 13-8M60 52q9 3 14-6M144 44q-4-9-13-8M140 52q-9 3-14-6', 1.6, 0.16) + chLine('M55 38q3-5 8-6.5M127 33q4-2.6 9-1.6', 2.6, 0.22, '#fff'), front: CH_FRINGE },
 };
 
 /* ---- shapes the shop's things are built from ---- */
-const chNeckline = '<path d="M89 124q11 12 22 0z" fill="{skin}"/>';
-const chBody = (c) => `<path d="M78 124h44a10 10 0 0 1 10 10v54h-64v-54a10 10 0 0 1 10-10z" fill="${c}"/>`;
-const chSleeves = (c, h) => `<rect x="52" y="124" width="20" height="${h}" rx="9" fill="${c}"/><rect x="128" y="124" width="20" height="${h}" rx="9" fill="${c}"/>`;
+const chNeckline = '<path d="M88.5 124q11.5 13 23 0z" fill="{skin}"/>' + chWarm('M88.5 124q11.5 9.5 23 0q-11.5 4-23 0z', 0.18) + chLine('M88.5 124q11.5 13 23 0', 2.2, 0.16);
+const chBody = (c) => `<path d="M79 124h42a11 11 0 0 1 11 11v47a6 6 0 0 1-6 6h-52a6 6 0 0 1-6-6v-47a11 11 0 0 1 11-11z" fill="${c}"/>`
+  + chDark('M121 124a11 11 0 0 1 11 11v47a6 6 0 0 1-6 6h-11q6-31 1-62z', 0.08) + chDark('M68 181h64v1a6 6 0 0 1-6 6h-52a6 6 0 0 1-6-6z', 0.1);
+const chSleeves = (c, h) => [62, 138].map((cx, i) => {
+  const yb = 124 + h, hw = +(11 - Math.max(0, yb - 137) * 0.057).toFixed(1), band = h > 40 ? 7 : 3.6, s = i ? 1 : -1, f = (n) => +n.toFixed(1);
+  return `<path d="M${cx - 11} 137a11 11 0 0 1 22 0L${f(cx + hw)} ${yb}h${f(-2 * hw)}z" fill="${c}"/>`
+    + chDark(`M${f(cx - hw)} ${yb - band}h${f(2 * hw)}v${band}h${f(-2 * hw)}z`, h > 40 ? 0.14 : 0.1)
+    + chDark(`M${cx - s * 11} 137L${f(cx - s * hw)} ${yb}h${s * 4}L${cx - s * 7} 131z`, 0.07); // the side that faces her body
+}).join('');
 const chTee = (c, extra = '') => ({ svg: chBody(c) + chNeckline + extra, over: chSleeves(c, 28) });
-const chHoodie = (c) => { const d = chShade(c, 0.78); return { svg: chBody(c) + `<path d="M82 124q18 18 36 0l8 4q-26 26-52 0z" fill="${d}"/><path d="M84 164h32l5 18h-42z" fill="${d}"/><path d="M94 144v11M106 144v11" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>`, over: chSleeves(c, 58) }; };
-const chJacket = (c, c2) => ({ svg: chBody(c) + `<path d="M68 160h64v28h-64z" fill="${c2}"/><path d="M100 126v62" stroke="#fff" stroke-width="2.5"/><path d="M86 124q14 10 28 0l4 5q-18 14-36 0z" fill="${c2}"/>`,
-  over: chSleeves(c, 58) + `<rect x="52" y="170" width="20" height="12" rx="6" fill="${c2}"/><rect x="128" y="170" width="20" height="12" rx="6" fill="${c2}"/>` });
-const chDress = (c, trim, extra = '') => ({ svg: `<path d="M78 124h44a10 10 0 0 1 10 10l16 84h-96l16-84a10 10 0 0 1 10-10z" fill="${c}"/>${chNeckline}<rect x="66" y="164" width="68" height="8" rx="4" fill="${trim}"/>${extra}`, over: chSleeves(c, 20), dress: true });
-const chShorts = (c) => `<path d="M70 182h60v22a5 5 0 0 1-5 5h-19l-6-13-6 13h-19a5 5 0 0 1-5-5z" fill="${c}"/>`;
-const chJeans = (c, extra = '') => `<path d="M72 182h56v66a4 4 0 0 1-4 4h-21l-3-44-3 44h-21a4 4 0 0 1-4-4z" fill="${c}"/>${extra}`;
-const chLeggings = (c) => `<rect x="74" y="182" width="52" height="18" rx="6" fill="${c}"/><rect x="81" y="186" width="17" height="66" rx="7" fill="${c}"/><rect x="102" y="186" width="17" height="66" rx="7" fill="${c}"/>`;
-const chSkirt = (c, extra = '') => `<path d="M70 182h60l10 34h-80z" fill="${c}"/>${extra}`;
-const chSneak = (c, sole = '#fff') => [87, 113].map((x) => `<ellipse cx="${x}" cy="256" rx="14" ry="8" fill="${c}"/><rect x="${x - 14}" y="258" width="28" height="6" rx="3" fill="${sole}"/>`).join('');
-const chBoot = (c, h, extra = '') => [[79, 87], [101, 113]].map(([x, cx]) => `<rect x="${x}" y="${260 - h}" width="20" height="${h}" rx="6" fill="${c}"/><ellipse cx="${cx}" cy="257" rx="14" ry="7.5" fill="${c}"/><rect x="${cx - 14}" y="259" width="28" height="5" rx="2.5" fill="${chShade(c, 0.6)}"/>`).join('') + extra;
-const chJandal = (c) => [87, 113].map((x) => `<rect x="${x - 12}" y="260" width="24" height="5" rx="2.5" fill="${c}"/><path d="M${x - 8} 259l8-7 8 7" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`).join('');
-const chBeanie = (c, pom) => `<path d="M58 66q-2-40 42-40t42 40q-42-14-84 0z" fill="${c}"/><path d="M57 60q43-16 86 0v10q-43-16-86 0z" fill="${chShade(c, 0.75)}"/><circle cx="100" cy="22" r="10" fill="${pom}"/>`;
-const chCap = (c) => `<path d="M60 62q0-32 40-32t40 32z" fill="${c}"/><path d="M60 62h80q20 2 26 12h-70q-36 0-36-12z" fill="${chShade(c, 0.7)}"/><circle cx="100" cy="30" r="3.5" fill="${chShade(c, 0.7)}"/>`;
-const chBow = (c) => `<path d="M130 46l-18-11v22zM130 46l18-11v22z" fill="${c}"/><circle cx="130" cy="46" r="6" fill="${chShade(c, 0.75)}"/>`;
+const chHoodie = (c) => { const d = chShade(c, 0.78); return { under: `<path d="M78 128q-4-16 10-21h24q14 5 10 21z" fill="${d}"/>`,
+  svg: chBody(c) + `<path d="M82 124q18 19 36 0l8.5 3.5q-26.5 27-53 0z" fill="${d}"/><path d="M83 163h34q4 0 5 4l3 15h-50l3-15q1-4 5-4z" fill="${d}"/>` + chLine('M83.6 170l-3 12M116.4 170l3 12', 1.6, 0.16)
+    + '<path d="M94.5 141v13M105.5 141v13" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round"/><circle cx="94.5" cy="155.6" r="2" fill="#fff"/><circle cx="105.5" cy="155.6" r="2" fill="#fff"/>', over: chSleeves(c, 58) }; };
+const chJacket = (c, c2) => ({ under: `<path d="M80 127q-2-13 9-16h22q11 3 9 16z" fill="${chShade(c, 0.8)}"/>`,
+  svg: chBody(c) + `<path d="M68 160h64v22a6 6 0 0 1-6 6h-52a6 6 0 0 1-6-6z" fill="${c2}"/>` + chDark('M116 160h16v22a6 6 0 0 1-6 6h-11q3-14 1-28z', 0.1)
+    + '<path d="M100 128v60" stroke="#fff" stroke-width="2.4"/><rect x="97.6" y="131" width="4.8" height="8" rx="2" fill="#fff"/>' + `<path d="M86 124q14 11 28 0l5 4.5q-19 15.5-38 0z" fill="${c2}"/>`
+    + '<rect x="74" y="148" width="14" height="3" rx="1.5" fill="#000" opacity=".14"/><rect x="112" y="148" width="14" height="3" rx="1.5" fill="#000" opacity=".14"/>',
+  over: chSleeves(c, 58) + [62, 138].map((cx) => `<rect x="${cx - 9.4}" y="171" width="18.8" height="11" rx="5" fill="${c2}"/>`).join('') });
+const chDress = (c, trim, extra = '') => ({ svg: `<path d="M79 124h42a11 11 0 0 1 11 11l16 81q-48 9-96 0l16-81a11 11 0 0 1 11-11z" fill="${c}"/>` + chDark('M121 124a11 11 0 0 1 11 11l16 81q-16 3-32 4q5-49 0-95z', 0.08)
+    + chLine('M83 176l-9 43M100 176v48M117 176l9 43', 2.4, 0.1) + chLite('M52.9 211.4q47.1 9 94.2 0L148 216q-48 9-96 0z', 0.26)
+    + chNeckline + `<rect x="66.4" y="164" width="67.2" height="8" rx="4" fill="${trim}"/>${extra}`, over: chSleeves(c, 20), dress: true });
+const chShorts = (c) => `<path d="M70 182h60v23a5 5 0 0 1-5 5h-18.5l-6.5-14-6.5 14h-18.5a5 5 0 0 1-5-5z" fill="${c}"/>` + chDark('M100 196l6.5 14h18.5a5 5 0 0 0 5-5v-23h-30z', 0.1)
+  + chLine('M72.6 205.6h20.4M107 205.6h20.4', 1.5, 0.3, '#fff');
+const chJeans = (c, extra = '') => `<path d="M72 182h56v66a4 4 0 0 1-4 4h-21l-3-44-3 44h-21a4 4 0 0 1-4-4z" fill="${c}"/>` + chDark('M100 208l3 44h21a4 4 0 0 0 4-4v-66h-28z', 0.1)
+  + chLite('M72 244h25.5l-.5 8h-21a4 4 0 0 1-4-4zM128 244h-25.5l.5 8h21a4 4 0 0 0 4-4z', 0.2) + '<path d="M75.6 192v48M124.4 192v48" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.2" stroke-dasharray="3 3"/>' + extra;
+const chLeggings = (c) => `<rect x="74" y="182" width="52" height="18" rx="6" fill="${c}"/><rect x="81" y="186" width="17" height="66" rx="7" fill="${c}"/><rect x="102" y="186" width="17" height="66" rx="7" fill="${c}"/>`
+  + chDark('M100 182h20a6 6 0 0 1 6 6v6a6 6 0 0 1-6 6h-1v45a7 7 0 0 1-7 7h-3a7 7 0 0 1-7-7v-55h-2z', 0.1) + chLine('M85 218q1.6 6 0 14M106 218q1.6 6 0 14', 2.2, 0.16, '#fff');
+const chSkirt = (c, extra = '') => `<path d="M70 182h60l10.5 32q-40.5 8-81 0z" fill="${c}"/>` + chDark('M100 182h30l10.5 32q-20 4-40.5 4z', 0.09) + chLine('M86 186l-5.5 31M100 186v32M114 186l5.5 31', 2, 0.12) + extra;
+const chSneak = (c, sole = '#fff') => [87, 113].map((x) => { const leg = x < 100 ? 89.5 : 110.5;
+  return `<rect x="${leg - 6.2}" y="243.5" width="12.4" height="9.5" rx="2.5" fill="#fff"/>` + chLine(`M${leg - 6.2} 246.8h12.4`, 1.2, 0.14)
+    + `<path d="M${x - 13.5} 260q-1-11 13.5-11t13.5 11z" fill="${c}"/><path d="M${x - 13.5} 260q0-5.4 13.5-5.4t13.5 5.4z" fill="#fff" opacity=".42"/>`
+    + `<rect x="${x - 14.5}" y="258.4" width="29" height="6" rx="3" fill="${sole}"/>` + chLine(`M${x - 11} 261.5h22`, 1.4, 0.13)
+    + `<path d="M${x - 3.6} 252.8h7.2M${x - 3} 250.4h6" fill="none" stroke="${chLum(c) > 0.62 ? chShade(c, 0.7) : '#fff'}" stroke-width="1.5" stroke-linecap="round"/>`; }).join('');
+const chBoot = (c, h, extra = '') => [[79, 87], [101, 113]].map(([x, cx]) => `<rect x="${x}" y="${260 - h}" width="20" height="${h}" rx="6" fill="${c}"/><ellipse cx="${cx}" cy="257" rx="14" ry="7.5" fill="${c}"/>`
+  + chDark(`M${x + 13} ${262 - h}h4a3 3 0 0 1 3 3v${h - 8}h-7z`, 0.1) + `<rect x="${x}" y="${260 - h}" width="20" height="5" rx="2.5" fill="#fff" opacity=".22"/>`
+  + `<rect x="${cx - 14.5}" y="258.6" width="29" height="5.6" rx="2.8" fill="${chShade(c, 0.6)}"/>`).join('') + extra;
+const chJandal = (c) => [87, 113].map((x) => `<rect x="${x - 12.5}" y="260" width="25" height="5" rx="2.5" fill="${c}"/>` + chDark(`M${x - 12.5} 262.5h25a2.5 2.5 0 0 1-2.5 2.5h-20a2.5 2.5 0 0 1-2.5-2.5z`, 0.14)
+  + `<path d="M${x - 8} 259l8-7 8 7" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`).join('');
+const chBeanie = (c, pom) => `<path d="M58 66q-2-40 42-40t42 40q-42-14-84 0z" fill="${c}"/>` + chDark('M121 30q21 9 21 36q-9-3-19-5q4-16-2-31z', 0.08) + chLite('M70 44q8-12 24-14q-14 8-18 22z', 0.16)
+  + `<path d="M57 60q43-16 86 0v10q-43-16-86 0z" fill="${chShade(c, 0.75)}"/>` + '<path d="M58.5 65q41.5-15.6 83 0" fill="none" stroke="#000" stroke-opacity=".13" stroke-width="8" stroke-dasharray="1.6 5.4"/>'
+  + `<circle cx="100" cy="22" r="10" fill="${pom}"/><circle cx="96.5" cy="18.5" r="3.4" fill="#fff" opacity=".35"/>` + chDark('M108.6 16.9a10 10 0 0 1-13.7 13.7a10 10 0 0 0 13.7-13.7z', 0.1);
+const chCap = (c) => `<path d="M60 62q0-32 40-32t40 32z" fill="${c}"/>` + chDark('M118 33q22 7 22 29h-17q2-16-5-29z', 0.08) + chLine('M100 30q-9 14-9 32M100 30q9 14 9 32', 1.4, 0.1)
+  + `<path d="M60 62h80q20 2 26 12h-70q-36 0-36-12z" fill="${chShade(c, 0.7)}"/>` + chLite('M64 63.5h76q14 1.5 20 6h-66q-22 0-30-6z', 0.12) + `<circle cx="100" cy="30" r="3.5" fill="${chShade(c, 0.7)}"/>`;
+const chBow = (c) => `<path d="M130 46c-6-13-21-15-22-3.5c-1 10 13 11.5 22 3.5zM130 46c6-13 21-15 22-3.5c1 10-13 11.5-22 3.5z" fill="${c}"/>` + chDark('M130 46c-9 8-23 6.5-22-3.5c2 6 12 7 22 3.5zM130 46c9 8 23 6.5 22-3.5c-2 6-12 7-22 3.5z', 0.14)
+  + `<circle cx="130" cy="46" r="5.6" fill="${chShade(c, 0.75)}"/><circle cx="128.4" cy="44.3" r="1.9" fill="#fff" opacity=".3"/>`;
 const chPet = (e) => `<ellipse cx="30" cy="267" rx="20" ry="4.5" fill="#000" opacity=".12"/><text x="30" y="264" font-size="46" text-anchor="middle">${e}</text>`;
 const chHeart = 'M86 94c-16-10-13-22-5.5-22c3 0 5.5 2 5.5 5c0-3 2.5-5 5.5-5c7.5 0 10.5 12-5.5 22z';
 
@@ -3655,7 +3717,7 @@ chAdd('pet', 'unicorn', 'Unicorn', 400, chPet('🦄'), { streak: 5 });
 chAdd('pet', 'dragon', 'Dragon', 500, chPet('🐉'), { streak: 7 });
 chAdd('pet', 'reindeer', 'Reindeer', 240, chPet('🦌'), { since: '2026-12-21' });
 
-chAdd('place', 'room', 'Her room', 0, '<rect width="200" height="280" fill="#fdf1dc"/><rect x="14" y="26" width="46" height="46" rx="5" fill="#cfe9fb"/><path d="M37 26v46M14 49h46" stroke="#fff" stroke-width="3"/><rect y="238" width="200" height="42" fill="#ead3ae"/><ellipse cx="100" cy="264" rx="74" ry="11" fill="#f3a6b8" opacity=".55"/>');
+chAdd('place', 'room', 'Her room', 0, '<rect width="200" height="280" fill="#fdf0dc"/><rect x="11" y="24" width="54" height="58" rx="7" fill="#fff"/><rect x="15" y="28" width="46" height="50" rx="4" fill="#bfe3fb"/><circle cx="49" cy="41" r="6.5" fill="#ffd866"/><path d="M15 64q12-11 23-4t23-7v21a4 4 0 0 1-4 4h-38a4 4 0 0 1-4-4z" fill="#8fd19e"/><path d="M38 28v50M15 53h46" fill="none" stroke="#fff" stroke-width="3"/><rect x="8" y="80" width="60" height="5.5" rx="2.75" fill="#f1dcc0"/><path d="M0 9q100 20 200 0" fill="none" stroke="#cdb99a" stroke-width="1.4"/><g fill="#ffd866" opacity=".3"><circle cx="22" cy="14.5" r="6"/><circle cx="62" cy="19.5" r="6"/><circle cx="100" cy="21" r="6"/><circle cx="138" cy="19.5" r="6"/><circle cx="178" cy="14.5" r="6"/></g><g fill="#ffcf4a"><circle cx="22" cy="14.5" r="2.8"/><circle cx="62" cy="19.5" r="2.8"/><circle cx="100" cy="21" r="2.8"/><circle cx="138" cy="19.5" r="2.8"/><circle cx="178" cy="14.5" r="2.8"/></g><rect x="146" y="98" width="50" height="5" rx="2.5" fill="#e6c99c"/><rect x="151" y="78" width="7" height="20" rx="1.5" fill="#f2705d"/><rect x="159" y="74" width="6" height="24" rx="1.5" fill="#58c9a3"/><rect x="166" y="81" width="8" height="17" rx="1.5" fill="#7a5bd6"/><path d="M185 88q-8-9-3-18q4 8 3 18zM185 88q8-8 4-17q-5 7-4 17z" fill="#4fb98a"/><path d="M179 87h12l-2 11h-8z" fill="#fff"/><rect y="230" width="200" height="8" fill="#fff8ec"/><rect y="237" width="200" height="43" fill="#e7cda6"/><path d="M0 251h200M0 266h200M44 237v14M124 237v14M84 251v15M164 251v15M30 266v14M110 266v14" fill="none" stroke="#d6b98b" stroke-width="1.2"/><ellipse cx="100" cy="265" rx="76" ry="11.5" fill="#f6a5b8"/><ellipse cx="100" cy="265" rx="64" ry="8.6" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="1.8" stroke-dasharray="4 4"/>');
 chAdd('place', 'beach', 'The beach', 150, '<rect width="200" height="280" fill="#bfe6ff"/><circle cx="162" cy="44" r="20" fill="#ffd34d"/><rect y="150" width="200" height="70" fill="#4bb5d8"/><path d="M0 166q25-8 50 0t50 0t50 0t50 0" fill="none" stroke="#fff" stroke-width="2.5" opacity=".7"/><rect y="214" width="200" height="66" fill="#f4e0a8"/>');
 chAdd('place', 'oval', 'Cricket oval', 150, '<rect width="200" height="280" fill="#bfe3ff"/><ellipse cx="46" cy="44" rx="22" ry="9" fill="#fff"/><ellipse cx="150" cy="70" rx="26" ry="10" fill="#fff"/><rect y="170" width="200" height="16" fill="#8794a8"/><rect y="186" width="200" height="94" fill="#5fae5a"/><ellipse cx="100" cy="258" rx="92" ry="20" fill="#6dbd66"/><g fill="#f3e6c8"><rect x="168" y="204" width="3" height="34"/><rect x="175" y="204" width="3" height="34"/><rect x="182" y="204" width="3" height="34"/><rect x="167" y="202" width="19" height="3"/></g>');
 chAdd('place', 'snow', 'Ski field', 180, '<rect width="200" height="280" fill="#d6ecfb"/><path d="M0 210L46 104l30 52 38-86 86 140z" fill="#9db7cf"/><path d="M46 104L32 136l12-8 10 10 8-6zM114 70L98 106l12-10 12 14 12-8z" fill="#fff"/><rect y="206" width="200" height="74" fill="#fff"/><path d="M0 224q50-14 100 0t100 0v56h-200z" fill="#eaf3fb"/><g fill="#fff"><circle cx="24" cy="40" r="2.5"/><circle cx="170" cy="30" r="2.5"/><circle cx="160" cy="98" r="2"/><circle cx="18" cy="124" r="2"/><circle cx="184" cy="150" r="2.5"/></g>');
@@ -3695,9 +3757,9 @@ function charSVG(c, o = {}) {
   const g = (it, k = 'svg') => (it && it[k]) || '';
   const dye = worn('dye'), hair = CH_HAIRS[c.hair] || CH_HAIRS.long;
   const top = worn('top') || CH_BY[CH_START.top], bottom = worn('bottom') || CH_BY[CH_START.bottom];
-  const body = [g(worn('place')), '<ellipse cx="100" cy="266" rx="52" ry="6" fill="#000" opacity=".12"/>', g(worn('pet')), hair.back, CH_LEGS, g(worn('shoes')),
-    top.dress ? '' : g(bottom), CH_NECK, g(top), CH_ARMS, g(top, 'over'), CH_HEAD, CH_FACE, hair.front, g(worn('face')), g(worn('hat')), g(worn('hold'))].join('')
-    .replace(/\{skin\}/g, CH_SKIN[c.skin] || CH_SKIN[1]).replace(/\{hair\}/g, (dye && dye.col) || CH_HAIRCOL[c.hairCol] || CH_HAIRCOL.brown).replace(/\{tie\}/g, '#f06aa8');
+  const body = [g(worn('place')), '<ellipse cx="100" cy="266" rx="47" ry="5.6" fill="#000" opacity=".13"/><ellipse cx="100" cy="266" rx="30" ry="3.4" fill="#000" opacity=".1"/>', `<g class="ch-pet">${g(worn('pet'))}</g>`,
+    '<g class="ch-fig">', hair.back, g(top, 'under'), CH_LEGS, g(worn('shoes')), top.dress ? '' : g(bottom), CH_NECK, g(top), CH_ARMS, g(top, 'over'), CH_HEAD, CH_FACE, hair.front, g(worn('face')), g(worn('hat')), g(worn('hold')), '</g>'].join('')
+    .replace(/\{skin\}/g, CH_SKIN[c.skin] || CH_SKIN[1]).replace(/\{hair\}/g, (dye && dye.col) || CH_HAIRCOL[c.hairCol] || CH_HAIRCOL.brown).replace(/\{brow\}/g, CH_HAIRCOL[c.hairCol] || CH_HAIRCOL.brown).replace(/\{tie\}/g, '#f06aa8');
   return `<svg class="ch-svg" viewBox="${CH_ZOOM[o.zoom] || '0 0 200 280'}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(o.label || c.name || 'My character')}">${body}</svg>`;
 }
 // other files call these three; a fault in here must never break a lesson, Today or Me
@@ -3762,7 +3824,7 @@ function renderCharacter() {
         : CH_UI.arm === it.id ? '<span class="ch-tag buy">Tap again to buy</span>'
         : locked ? `<span class="ch-tag lock">${it.streak}-day streak</span><span class="ch-price short">${it.price} XP</span>`
         : `<span class="ch-price${short ? ' short' : ''}">${tag}</span>`;
-      return `<button type="button" class="ch-item${isOn ? ' on' : ''}${locked ? ' locked' : ''}" data-action="ch-item" data-id="${it.id}">${!owned && chIsNew(it) ? '<span class="ch-new corner">New</span>' : ''}<span class="ch-prev">${charSVG(c, { try: { [it.slot]: it.id }, zoom: it.slot, label: it.name })}</span><b>${esc(it.name)}</b>${foot}</button>`;
+      return `<button type="button" class="ch-item${isOn ? ' on' : ''}${locked ? ' locked' : ''}${it.streak ? ' special' : ''}" data-action="ch-item" data-id="${it.id}">${!owned && chIsNew(it) ? '<span class="ch-new corner">New</span>' : ''}<span class="ch-prev">${charSVG(c, { try: { [it.slot]: it.id }, zoom: it.slot, label: it.name })}</span><b>${esc(it.name)}</b>${foot}</button>`;
     }).join('')}</div>
     <p class="tiny muted" style="margin-top:10px">Tap something that is yours to put it on${CH_MUST.includes(CH_UI.slot) ? '' : ', and tap it again to take it off'}. Tap something with a price to buy it, then tap again to say yes.</p>`;
   }
