@@ -3,7 +3,7 @@ setlocal EnableExtensions
 title Wi-Fi sign-in set-up
 rem Wi-Fi sign-in set-up (projects/wifi-signin/README.md in the brain). Run it once on Isla's or Briar's laptop.
 rem It copies the script after the last line of this file to C:\Program Files\WiFi Sign-in, saves the lock's settings
-rem from this laptop's own Wi-Fi, adds two Windows tasks and a "Wi-Fi sign-in" icon on every login's desktop.
+rem from this laptop's own Wi-Fi, adds four Windows tasks and a "Wi-Fi sign-in" icon on every login's desktop.
 rem It never changes the lock's rules, NextDNS, the learning apps or anyone's files. The remover takes it off.
 rem   /check   read only, for Claude: copies the script to a temporary folder and shows what it would save.
 set "SELF=%~f0"
@@ -69,6 +69,9 @@ rem The script below is copied out by the lines above; Windows never runs it fro
 #   (no switch)  the desktop icon. Runs as whoever is signed in, asks Windows for the Dad password, opens the
 #                sign-in page in a separate browser window and shows how it went.
 #   -Open        (administrator) steps the Wi-Fi off the lock's settings and starts the watch task.
+#   -Auto        (task, runs as SYSTEM when the Wi-Fi connects) if the internet does not work within 30 seconds,
+#                does what -Open does with no password, opens the sign-in page and waits like -Watch.
+#   -Page        (task, runs as whoever is signed in) opens the sign-in page and shows how it went.
 #   -Watch       (task, runs as SYSTEM) waits for the internet, then puts the lock back and checks it.
 #   -Boot        (task, at start-up) puts the lock back if the laptop restarted in the middle.
 #   -Lock        (administrator) puts the lock back now.
@@ -77,12 +80,12 @@ rem The script below is copied out by the lines above; Windows never runs it fro
 #   -Inspect     read only: shows what -Install would save and what NextDNS says now. Changes nothing.
 #   -Preview     read only: prints every message the icon can end with. Changes nothing.
 param([switch]$Open, [switch]$Watch, [switch]$Boot, [switch]$Lock, [switch]$Install, [switch]$Uninstall,
-      [switch]$Inspect, [switch]$Preview)
+      [switch]$Inspect, [switch]$Preview, [switch]$Auto, [switch]$Page)
 
 $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 
-$Version     = '1.0 (16 December 2026)'
+$Version     = '2.0 (27 December 2026)'
 $Dir         = $PSScriptRoot
 $Self        = Join-Path $Dir 'WiFiSignIn.ps1'
 $SavedFile   = Join-Path $Dir 'lock-settings.json'
@@ -90,6 +93,11 @@ $StateFile   = Join-Path $Dir 'state.json'
 $LogFile     = Join-Path $Dir 'log.txt'
 $TaskWatch   = 'Wi-Fi sign-in - lock back on'
 $TaskBoot    = 'Wi-Fi sign-in - restart check'
+$TaskAuto    = 'Wi-Fi sign-in - new Wi-Fi check'
+$TaskPage    = 'Wi-Fi sign-in - sign-in page'
+$AutoFile    = Join-Path $Dir 'auto.json'
+$AutoWait    = 30     # a newly joined Wi-Fi gets this long to work under the lock before the lock steps aside by itself
+$AutoPerHour = 3      # the lock steps aside by itself at most this many times an hour
 $OpenSeconds = 20     # the browsers' secure lookup setting is relaxed this long, and the lock stays off at least this long
 $MaxSeconds  = 600    # the lock goes back on after 10 minutes whatever happens
 $PsExe       = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -497,6 +505,27 @@ function Invoke-Icon {
     [void](Open-SignInWindow)
     Write-Host
     Say 'Step 3. Waiting for the internet to work, then the lock goes back on by itself.'
+    Wait-ForLock $opened
+    Wait-Key
+}
+
+# Which browsers have the secure lookup setting, and what to put back. If an earlier run was cut short and left
+# it off, the setting saved at set-up time is what goes back.
+function Get-Relaxed($saved) {
+    $relaxed = @()
+    foreach ($b in $Browsers.Keys) {
+        $cur = Get-BrowserMode $b
+        $orig = ''
+        if ($saved.browsers) { $orig = [string]$saved.browsers.$b }
+        $to = ''
+        if ($cur -and $cur -ne 'off') { $to = $cur } elseif ($orig -and $orig -ne 'off') { $to = $orig }
+        if ($to) { $relaxed += [pscustomobject]@{ browser = $b; restoreTo = $to } }
+    }
+    return $relaxed   # unrolls into the pipeline: callers wrap it in @()
+}
+
+# Follows the state file until the lock is back on, then says how it went.
+function Wait-ForLock([long]$opened) {
     $deadline = (Get-Now) + $MaxSeconds + 150
     $done = $null
     while ((Get-Now) -lt $deadline) {
@@ -516,7 +545,6 @@ function Invoke-Icon {
         Say 'Take a photo of this window for Claude.'
         Show-LogTail
     }
-    Wait-Key
 }
 
 function Invoke-Open {
@@ -527,17 +555,7 @@ function Invoke-Open {
     if ($up.Count -eq 0) { exit 4 }
     try { Stop-ScheduledTask -TaskName $TaskWatch -ErrorAction SilentlyContinue } catch {}
 
-    # Which browsers have the secure lookup setting, and what to put back. If an earlier run was cut short and left
-    # it off, the setting saved at set-up time is what goes back.
-    $relaxed = @()
-    foreach ($b in $Browsers.Keys) {
-        $cur = Get-BrowserMode $b
-        $orig = ''
-        if ($saved.browsers) { $orig = [string]$saved.browsers.$b }
-        $to = ''
-        if ($cur -and $cur -ne 'off') { $to = $cur } elseif ($orig -and $orig -ne 'off') { $to = $orig }
-        if ($to) { $relaxed += [pscustomobject]@{ browser = $b; restoreTo = $to } }
-    }
+    $relaxed = @(Get-Relaxed $saved)
     $opened = Get-Now
     Write-State @{ phase = 'open'; openedAt = $opened; relaxed = @($relaxed); by = [string]$env:USERNAME }
     Write-Log ('opened by ' + $env:USERNAME + '; browsers relaxed: ' + ((@($relaxed) | ForEach-Object { $_.browser }) -join ', '))
@@ -573,6 +591,116 @@ function Invoke-Watch {
         Start-Sleep -Seconds 3
     }
     Finish-Lock $saved $reason $relaxed $opened
+}
+
+# How many times the lock has stepped aside by itself in the last hour.
+function Get-AutoOpens {
+    $a = Read-Json $AutoFile
+    $cut = (Get-Now) - 3600
+    $list = @()
+    if ($a) { $list = @(@($a.opens) | Where-Object { $_ -and [long]$_ -gt $cut } | ForEach-Object { [long]$_ }) }
+    return $list   # unrolls into the pipeline: callers wrap it in @()
+}
+
+# Runs as SYSTEM each time the Wi-Fi connects. On an ordinary network the internet works under the lock within a few
+# seconds and nothing is done. If it still does not work after 30 seconds, the Wi-Fi most likely has a sign-in page
+# the lock is hiding, so the lock steps aside exactly as -Open does, the page opens for whoever is signed in, and the
+# lock goes back on as soon as the internet works or after 10 minutes. A login cannot ask for any of this.
+function Invoke-Auto {
+    $saved = Read-Json $SavedFile
+    if (-not $saved -or @($saved.adapters).Count -eq 0) { return }
+    $st = Read-Json $StateFile
+    if ($st -and $st.phase -ne 'locked') { return }          # a sign-in is already open or being closed
+    $start = Get-Now
+    while ($true) {
+        if (Test-Internet) { return }
+        if (((Get-Now) - $start) -ge $AutoWait) { break }
+        Start-Sleep -Seconds 3
+    }
+    $up = @(@($saved.adapters) | ForEach-Object { Find-Adapter $_.guid } | Where-Object { $_ -and $_.Status -eq 'Up' })
+    if ($up.Count -eq 0) { return }                          # not on any Wi-Fi: nothing to sign in to
+    $onLock = $false
+    foreach ($a in @($saved.adapters)) { $d = Get-StaticDns $a.guid; if ($d.v4.Count -or $d.v6.Count) { $onLock = $true } }
+    if (-not $onLock) { Write-Log 'new Wi-Fi check: the Wi-Fi is not on the lock''s settings, so nothing was changed'; return }
+    $st = Read-Json $StateFile
+    if ($st -and $st.phase -ne 'locked') { return }
+    $opens = @(Get-AutoOpens)
+    if ($opens.Count -ge $AutoPerHour) {
+        Write-Log ('new Wi-Fi check: no internet, but the lock has already stepped aside ' + $opens.Count + ' times this hour, so it stays on')
+        return
+    }
+    Write-Json $AutoFile @{ opens = @($opens + (Get-Now)) }
+
+    $relaxed = @(Get-Relaxed $saved)
+    $opened = Get-Now
+    Write-State @{ phase = 'open'; openedAt = $opened; relaxed = @($relaxed); by = 'new Wi-Fi check' }
+    Write-Log ('new Wi-Fi check: no internet after ' + $AutoWait + ' seconds, so the lock stepped aside for a sign-in page; browsers relaxed: ' + ((@($relaxed) | ForEach-Object { $_.browser }) -join ', '))
+    try {
+        Clear-LockDns $saved
+        foreach ($r in $relaxed) { Set-BrowserMode $r.browser 'off' }
+    } catch {
+        Write-Log ('new Wi-Fi check could not open: ' + $_.Exception.Message + '. Putting the lock back.')
+        Finish-Lock $saved 'error' $relaxed $opened
+        return
+    }
+    try { Start-ScheduledTask -TaskName $TaskPage -ErrorAction Stop } catch { Write-Log ('could not show the sign-in page window: ' + $_.Exception.Message) }
+    Invoke-Watch
+}
+
+# Runs as whoever is signed in, started by the new Wi-Fi check: opens the sign-in page and shows how it went.
+# It changes nothing itself, so running it by hand does nothing.
+function Invoke-Page {
+    try { $Host.UI.RawUI.WindowTitle = 'Wi-Fi sign-in' } catch {}
+    $st = Read-Json $StateFile
+    if (-not $st -or $st.phase -eq 'locked') { return }
+    $opened = [long]$st.openedAt
+    Write-Host
+    Say 'Wi-Fi sign-in'
+    Say '-------------'
+    Say 'This Wi-Fi is not giving the laptop any internet yet. It probably has a sign-in page,'
+    Say 'like a hotel or an airport lounge.'
+    Write-Host
+    Say 'Step 1. The sign-in page is opening in a separate browser window. Accept the terms there'
+    Say '        (tick the box, type the room number or password, or click Connect).'
+    Say '        If no sign-in page shows, this Wi-Fi may simply have no internet.'
+    [void](Open-SignInWindow)
+    Write-Host
+    Say 'Step 2. Waiting for the internet to work. The lock goes back on by itself.'
+    Wait-ForLock $opened
+    Wait-Key
+}
+
+# The Wi-Fi-connected trigger for the new Wi-Fi check: Windows' own "network connected" and "Wi-Fi connected" events.
+function New-WifiTrigger {
+    $query = '<QueryList>' +
+        '<Query Id="0" Path="Microsoft-Windows-NetworkProfile/Operational"><Select Path="Microsoft-Windows-NetworkProfile/Operational">*[System[(EventID=10000)]]</Select></Query>' +
+        '<Query Id="1" Path="Microsoft-Windows-WLAN-AutoConfig/Operational"><Select Path="Microsoft-Windows-WLAN-AutoConfig/Operational">*[System[(EventID=8001)]]</Select></Query>' +
+        '</QueryList>'
+    $class = Get-CimClass -ClassName MSFT_TaskEventTrigger -Namespace 'Root/Microsoft/Windows/TaskScheduler' -ErrorAction Stop
+    $ev = New-CimInstance -CimClass $class -ClientOnly
+    $ev.Enabled = $true
+    $ev.Subscription = $query
+    $ev.Delay = 'PT3S'
+    return $ev
+}
+
+# The two tasks that make the lock step aside by itself. Each is tried on its own, so one failing leaves the rest
+# of the set-up (and the icon, which needs the Dad password) working. Returns what could not be added.
+function Register-AutoTasks([string]$arg) {
+    $failed = @()
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 20) -MultipleInstances IgnoreNew
+    try {
+        $pr = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+        Register-ScheduledTask -TaskName $TaskAuto -Action (New-ScheduledTaskAction -Execute $PsExe -Argument ($arg + ' -Auto')) -Trigger @((New-WifiTrigger), (New-ScheduledTaskTrigger -AtLogOn)) `
+            -Principal $pr -Settings $set -Description 'Wi-Fi sign-in: when a newly joined Wi-Fi gives no internet, steps the lock aside for its sign-in page, then puts it back.' -Force -ErrorAction Stop | Out-Null
+    } catch { Write-Log ('could not add the new Wi-Fi check: ' + $_.Exception.Message); $failed += 'the new Wi-Fi check' }
+    try {
+        $visible = '-NoProfile -ExecutionPolicy Bypass -File "' + $Self + '" -Page'
+        $users = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+        Register-ScheduledTask -TaskName $TaskPage -Action (New-ScheduledTaskAction -Execute $PsExe -Argument $visible) -Principal $users -Settings $set `
+            -Description 'Wi-Fi sign-in: shows the sign-in page to whoever is signed in. Changes nothing itself.' -Force -ErrorAction Stop | Out-Null
+    } catch { Write-Log ('could not add the sign-in page window: ' + $_.Exception.Message); $failed += 'the sign-in page window' }
+    return $failed   # unrolls into the pipeline: callers wrap it in @()
 }
 
 function Invoke-Boot([string]$reason, [switch]$Force) {
@@ -617,6 +745,8 @@ function Invoke-Install {
     Register-ScheduledTask -TaskName $TaskBoot -Action (New-ScheduledTaskAction -Execute $PsExe -Argument ($arg + ' -Boot')) -Trigger (New-ScheduledTaskTrigger -AtStartup) `
         -Principal $pr -Settings $set -Description 'Wi-Fi sign-in: puts the lock back on if the laptop restarted during a sign-in.' -Force | Out-Null
 
+    $autoFailed = @(Register-AutoTasks $arg)
+
     $desk = [Environment]::GetFolderPath('CommonDesktopDirectory')
     $ws = New-Object -ComObject WScript.Shell
     $lnk = $ws.CreateShortcut((Join-Path $desk 'Wi-Fi sign-in.lnk'))
@@ -636,7 +766,17 @@ function Invoke-Install {
     $bl = @($Browsers.Keys | Where-Object { $m = [string]$now.browsers.$_; $m -and $m -ne 'off' })
     if ($bl.Count) { Say ('Browser lookup settings it will relax for 20 seconds during a sign-in: ' + ($bl -join ' and ') + '.') }
     Write-Host
-    Say 'There is now a "Wi-Fi sign-in" icon on every login''s desktop. Only the Dad password makes it work.'
+    if ($autoFailed.Count -eq 0) {
+        Say 'From now on, when this laptop joins a Wi-Fi that gives it no internet for 30 seconds, the lock'
+        Say 'steps aside by itself, the sign-in page opens, and the lock goes back on once the internet works.'
+        Say 'Nobody needs the Dad password for that.'
+    } else {
+        Say ('Could not add ' + ($autoFailed -join ' or ') + ', so signing in still needs the icon and the Dad password.')
+        Say 'Take a photo of this window for Claude.'
+        Show-LogTail
+    }
+    Write-Host
+    Say 'There is also a "Wi-Fi sign-in" icon on every login''s desktop, which needs the Dad password.'
     Say 'Test it once now: double-click the icon. Within a minute it should say the lock is back on'
     Say 'and that NextDNS confirms it.'
 }
@@ -653,9 +793,10 @@ function Invoke-Uninstall {
         $st = Read-Json $StateFile
         if (-not $st -or -not $st.dnsOk) { Say 'The lock could not be put back, so nothing was removed. Take a photo for Claude.'; exit 1 }
     }
-    foreach ($t in @($TaskWatch, $TaskBoot)) { try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop } catch {} }
+    foreach ($t in @($TaskWatch, $TaskBoot, $TaskAuto, $TaskPage)) { try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop } catch {} }
     try { Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Wi-Fi sign-in.lnk') -Force -ErrorAction Stop } catch {}
-    Say 'Removed the icon and the two tasks. The lock itself is unchanged.'
+    try { Remove-Item -LiteralPath $AutoFile -Force -ErrorAction Stop } catch {}
+    Say 'Removed the icon and the tasks. The lock itself is unchanged.'
     exit 0
 }
 
@@ -675,6 +816,12 @@ function Invoke-Inspect {
     Say ('Servers with an encrypted template: ' + @($now.templates).Count + '. NextDNS profile: ' + $(if ($now.profile) { 'found (not shown)' } else { 'not found' }) + '.')
     foreach ($b in $Browsers.Keys) { $m = [string]$now.browsers.$b; Say ($b + ' secure lookup policy: ' + $(if ($m) { $m } else { 'not set' })) }
     Say ('Set up already: ' + $(if (Test-Path -LiteralPath $SavedFile) { 'yes' } else { 'no' }))
+    foreach ($t in @($TaskWatch, $TaskBoot, $TaskAuto, $TaskPage)) {
+        $have = $false
+        try { $have = [bool](Get-ScheduledTask -TaskName $t -ErrorAction Stop) } catch {}
+        Say ('Task "' + $t + '": ' + $(if ($have) { 'there' } else { 'not there' }))
+    }
+    Say ('Times the lock stepped aside by itself in the last hour: ' + @(Get-AutoOpens).Count + ' (at most ' + $AutoPerHour + ')')
     $st = Read-Json $StateFile
     if ($st) { Say ('State: ' + $st.phase + ', ' + $st.reason + ', ' + $st.check) }
     Say ('The internet works: ' + $(if (Test-Internet) { 'yes' } else { 'no' }))
@@ -703,6 +850,8 @@ function Invoke-Preview {
 # ---------------------------------------------------------------------------------------------- start
 
 if ($Open)          { Invoke-Open }
+elseif ($Auto)      { try { Invoke-Auto } catch { Write-Log ('new Wi-Fi check failed: ' + $_.Exception.Message); Invoke-Boot 'error' } }
+elseif ($Page)      { try { Invoke-Page } catch { Say ('Something went wrong: ' + $_.Exception.Message); Wait-Key } }
 elseif ($Watch)     { try { Invoke-Watch } catch { Write-Log ('watch failed: ' + $_.Exception.Message); Invoke-Boot 'error' } }
 elseif ($Boot)      { try { Invoke-Boot 'restart' } catch { Write-Log ('restart check failed: ' + $_.Exception.Message) } }
 elseif ($Lock)      { if (-not (Test-Admin)) { exit 10 }; Invoke-Boot 'by-hand' -Force }
